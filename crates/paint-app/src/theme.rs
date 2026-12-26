@@ -130,6 +130,18 @@ pub const SADEEM_PAINT_CSS: &str = r#"
 .sadeem-canvas-viewport {
     background-color: alpha(@window_fg_color, 0.055);
 }
+
+.sadeem-ai-overlay-pill {
+    background-color: alpha(@window_bg_color, 0.94);
+    border: 1px solid alpha(@window_fg_color, 0.18);
+    border-radius: 999px;
+    padding: 10px 22px;
+    box-shadow: 0 8px 28px alpha(black, 0.36);
+}
+
+.sadeem-ai-overlay-pill label {
+    font-weight: 600;
+}
 "#;
 
 pub fn load_css() {

@@ -39,6 +39,18 @@ pub enum CanvasResizeHandle {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShapeHandle {
+    TopLeft,
+    Top,
+    TopRight,
+    Right,
+    BottomRight,
+    Bottom,
+    BottomLeft,
+    Left,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CropAspect {
     Free,
     Square,
@@ -92,7 +104,9 @@ pub struct AppState {
     pub moving_floating_offset: Option<(f32, f32)>,
     pub moving_layer_snapshot: Option<(PixelBuffer, Option<PixelBuffer>, (f32, f32))>,
     pub moving_shape_last: Option<(f32, f32)>,
+    pub resizing_shape_handle: Option<ShapeHandle>,
     pub moving_text_offset: Option<(f32, f32)>,
+    pub scaling_text_start: Option<(f32, f64)>,
     pub resizing_handle: Option<CanvasResizeHandle>,
     pub resize_preview: Option<(u32, u32)>,
     pub crop_aspect: CropAspect,
@@ -153,7 +167,9 @@ impl AppState {
             moving_floating_offset: None,
             moving_layer_snapshot: None,
             moving_shape_last: None,
+            resizing_shape_handle: None,
             moving_text_offset: None,
+            scaling_text_start: None,
             resizing_handle: None,
             resize_preview: None,
             crop_aspect: CropAspect::Free,

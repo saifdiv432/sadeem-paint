@@ -320,6 +320,22 @@ pub enum StrKey {
     AiSmartSelectDone,
     AiComputingDepth,
     AiEncodingImage,
+    // v4 Photoshop/Photopea polish keys (Menus, Project Save, Pro Export, Transform Layer, AI Loading)
+    MenuFile,
+    MenuEdit,
+    MenuImage,
+    MenuLayer,
+    MenuFilters,
+    SaveProject,
+    ExportImage,
+    ExportFormat,
+    ExportQuality,
+    ExportScale,
+    EstimatedSize,
+    EditableProjectOra,
+    TransformLayer,
+    ScalePercent,
+    RotationDeg,
 }
 
 impl StrKey {
@@ -381,6 +397,11 @@ impl StrKey {
         StrKey::AiFocusRange, StrKey::AiBlurIntensity, StrKey::AiBokehDone,
         StrKey::AiSmartSelectHint, StrKey::AiSmartSelectDone, StrKey::AiComputingDepth,
         StrKey::AiEncodingImage,
+        StrKey::MenuFile, StrKey::MenuEdit, StrKey::MenuImage, StrKey::MenuLayer,
+        StrKey::MenuFilters, StrKey::SaveProject, StrKey::ExportImage, StrKey::ExportFormat,
+        StrKey::ExportQuality, StrKey::ExportScale, StrKey::EstimatedSize,
+        StrKey::EditableProjectOra, StrKey::TransformLayer, StrKey::ScalePercent,
+        StrKey::RotationDeg,
     ];
 }
 
@@ -1493,6 +1514,81 @@ pub fn tr_lang(lang: Lang, key: StrKey) -> &'static str {
             "Analyzing image objects with MobileSAM…", "جارٍ تحليل عناصر الصورة للتحديد الذكي…", "Analyse des objets de l'image…", "Analizando objetos de la imagen…", "Bildobjekte werden analysiert…", "Görüntü nesneleri analiz ediliyor…",
             "Анализ объектов изображения…", "Analisando objetos da imagem…", "Analisi degli oggetti dell'immagine…", "正在使用 MobileSAM 分析画面物体…", "MobileSAM से वस्तुओं का विश्लेषण हो रहा है…", "تصویر کی اشیاء کا تجزیہ ہو رہا ہے…",
             "Menganalisis objek imej…", "Menganalisis objek gambar…", "در حال تحلیل سوژه‌های تصویر…", "د انځور څیزونه تحلیل کیږي…", "Rasm obyektlari tahlil qilinmoqda…", "Suratdaky obýektler seljerilýär…",
+        ],
+        StrKey::MenuFile => [
+            "File", "ملف", "Fichier", "Archivo", "Datei", "Dosya",
+            "Файл", "Arquivo", "File", "文件", "फ़ाइल", "فائل",
+            "Fail", "Berkas", "پرونده", "دوتنه", "Fayl", "Faýl",
+        ],
+        StrKey::MenuEdit => [
+            "Edit", "تحرير", "Édition", "Editar", "Bearbeiten", "Düzenle",
+            "Правка", "Editar", "Modifica", "编辑", "संपादित करें", "ترمیم",
+            "Sunting", "Sunting", "ویرایش", "سمون", "Tahrirlash", "Redaktirlemek",
+        ],
+        StrKey::MenuImage => [
+            "Image", "صورة", "Image", "Imagen", "Bild", "Görüntü",
+            "Изображение", "Imagem", "Immagine", "图像", "छवि", "تصویر",
+            "Imej", "Gambar", "تصویر", "انځور", "Rasm", "Surat",
+        ],
+        StrKey::MenuLayer => [
+            "Layer", "طبقة", "Calque", "Capa", "Ebene", "Katman",
+            "Слой", "Camada", "Livello", "图层", "परत", "پرت",
+            "Lapisan", "Lapisan", "لایه", "طبقه", "Qatlam", "Gatlak",
+        ],
+        StrKey::MenuFilters => [
+            "Filters", "فلاتر", "Filtres", "Filtros", "Filter", "Filtreler",
+            "Фильтры", "Filtros", "Filtri", "滤镜", "फ़िल्टर", "فلٹرز",
+            "Penapis", "Filter", "فیلترها", "فلټرونه", "Filtrlar", "Süzgüçler",
+        ],
+        StrKey::SaveProject => [
+            "Save Project (.ora)", "حفظ المشروع (.ora)", "Enregistrer le projet (.ora)", "Guardar proyecto (.ora)", "Projekt speichern (.ora)", "Projeyi Kaydet (.ora)",
+            "Сохранить проект (.ora)", "Salvar projeto (.ora)", "Salva progetto (.ora)", "保存工程 (.ora)", "प्रोजेक्ट सहेजें (.ora)", "پروجیکٹ محفوظ کریں (.ora)",
+            "Simpan Projek (.ora)", "Simpan Proyek (.ora)", "ذخیره پروژه (.ora)", "پروژه خوندي کول (.ora)", "Loyihani saqlash (.ora)", "Taslamany ýatda sakla (.ora)",
+        ],
+        StrKey::ExportImage => [
+            "Export Image…", "تصدير صورة…", "Exporter l'image…", "Exportar imagen…", "Bild exportieren…", "Görüntüyü Dışa Aktar…",
+            "Экспортировать изображение…", "Exportar imagem…", "Esporta immagine…", "导出图像…", "छवि निर्यात करें…", "تصویر برآمد کریں…",
+            "Eksport Imej…", "Ekspor Gambar…", "خروجی گرفتن تصویر…", "انځور صادرول…", "Rasmni eksport qilish…", "Suraty eksport et…",
+        ],
+        StrKey::ExportFormat => [
+            "Format", "الصيغة", "Format", "Formato", "Format", "Biçim",
+            "Формат", "Formato", "Formato", "格式", "फ़ॉर्मेट", "فارمیٹ",
+            "Format", "Format", "فرمت", "بڼه", "Format", "Format",
+        ],
+        StrKey::ExportQuality => [
+            "Quality", "الجودة", "Qualité", "Calidad", "Qualität", "Kalite",
+            "Качество", "Qualidade", "Qualità", "画质", "गुणवत्ता", "معیار",
+            "Kualiti", "Kualitas", "کیفیت", "کیفیت", "Sifat", "Hil",
+        ],
+        StrKey::ExportScale => [
+            "Scale / Resolution", "الدقة والحجم", "Échelle / Résolution", "Escala / Resolución", "Skalierung / Auflösung", "Ölçek / Çözünürlük",
+            "Масштаб / Разрешение", "Escala / Resolução", "Scala / Risoluzione", "缩放与分辨率", "स्केल / रिज़ॉल्यूशन", "پیمانہ / ریزولیوشن",
+            "Skala / Resolusi", "Skala / Resolusi", "مقیاس / وضوح", "کچه / وضاحت", "Masshtab / Oʻlcham", "Ölçeg / Durulyk",
+        ],
+        StrKey::EstimatedSize => [
+            "Estimated file size", "الحجم التقريبي للملف", "Taille estimée", "Tamaño estimado", "Geschätzte Dateigröße", "Tahmini dosya boyutu",
+            "Примерный размер файла", "Tamanho estimado", "Dimensione stimata", "预计文件大小", "अनुमानित फ़ाइल आकार", "متوقع فائل سائز",
+            "Anggaran saiz fail", "Perkiraan ukuran berkas", "حجم تقریبی فایل", "د فایل اټکلي کچه", "Taxminiy fayl hajmi", "Takmyny faýl ölçegi",
+        ],
+        StrKey::EditableProjectOra => [
+            "Editable Project (.ora — keeps all layers & masks)", "ملف مشروع قابل للتعديل (.ora — يحفظ جميع الطبقات والأقنعة)", "Projet éditable (.ora — conserve calques et masques)", "Proyecto editable (.ora — conserva capas y máscaras)", "Bearbeitbares Projekt (.ora — mit Ebenen & Masken)", "Düzenlenebilir Proje (.ora — tüm katmanlar ve maskeler)",
+            "Редактируемый проект (.ora — все слои и маски)", "Projeto editável (.ora — mantém camadas e máscaras)", "Progetto modificabile (.ora — mantiene livelli e maschere)", "可编辑工程 (.ora — 保留所有图层与蒙版)", "संपादन योग्य प्रोजेक्ट (.ora — सभी परतें सुरक्षित)", "قابلِ ترمیم پروجیکٹ (.ora — تمام پرتیں محفوظ)",
+            "Projek Boleh Sunting (.ora — kekal semua lapisan)", "Proyek Dapat Diedit (.ora — simpan semua lapisan)", "پروژه قابل ویرایش (.ora — حفظ تمام لایه‌ها و ماسک‌ها)", "د سمون وړ پروژه (.ora — ټولې طبقې ساتي)", "Tahrirlanuvchi loyiha (.ora — barcha qatlamlar)", "Redaktirlenýän taslama (.ora — ähli gatlaklar)",
+        ],
+        StrKey::TransformLayer => [
+            "Transform Layer (Ctrl+T)", "تحويل الطبقة (Ctrl+T)", "Transformer le calque (Ctrl+T)", "Transformar capa (Ctrl+T)", "Ebene transformieren (Ctrl+T)", "Katmanı Dönüştür (Ctrl+T)",
+            "Трансформировать слой (Ctrl+T)", "Transformar camada (Ctrl+T)", "Trasforma livello (Ctrl+T)", "变换图层 (Ctrl+T)", "परत रूपांतरित करें (Ctrl+T)", "پرت تبدیل کریں (Ctrl+T)",
+            "Ubah Bentuk Lapisan (Ctrl+T)", "Transformasi Lapisan (Ctrl+T)", "تغییر اندازه و چرخش لایه (Ctrl+T)", "طبقه بدلول (Ctrl+T)", "Qatlamni oʻzgartirish (Ctrl+T)", "Gatlagy üýtgetmek (Ctrl+T)",
+        ],
+        StrKey::ScalePercent => [
+            "Scale (%)", "المقياس (%)", "Échelle (%)", "Escala (%)", "Skalierung (%)", "Ölçek (%)",
+            "Масштаб (%)", "Escala (%)", "Scala (%)", "缩放 (%)", "स्केल (%)", "پیمانہ (%)",
+            "Skala (%)", "Skala (%)", "مقیاس (%)", "کچه (%)", "Masshtab (%)", "Ölçeg (%)",
+        ],
+        StrKey::RotationDeg => [
+            "Rotation (°)", "التدوير (°)", "Rotation (°)", "Rotación (°)", "Drehung (°)", "Döndürme (°)",
+            "Поворот (°)", "Rotação (°)", "Rotazione (°)", "旋转 (°)", "घुमाव (°)", "گھماؤ (°)",
+            "Putaran (°)", "Rotasi (°)", "چرخش (°)", "څرخول (°)", "Aylantirish (°)", "Aýlamak (°)",
         ],
     };
     table[idx]

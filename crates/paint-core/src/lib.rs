@@ -366,6 +366,81 @@ impl Document {
         });
     }
 
+    /// Apply AI background removal with BOTH edge-defringed foreground RGB and editable Layer Mask in 1 Undo step!
+    pub fn set_active_layer_bg_removed(&mut self, defringed_buf: PixelBuffer, mask_buf: PixelBuffer) {
+        self.commit_overlays();
+        self.push_structural_change(|doc| {
+            if let Some(l) = doc.layers.get_mut(doc.active_layer) {
+                if matches!(l.kind, LayerKind::Raster) {
+                    l.buffer = defringed_buf;
+                }
+                l.mask = Some(mask_buf);
+                l.mask_enabled = true;
+            }
+        });
+    }
+
+    /// Photoshop-style Transform Active Layer (`Ctrl+T`): scale, rotate, or flip ONLY the active layer
+    /// (and its mask) around its visible content center, keeping the rest of the canvas intact!
+    pub fn transform_active_layer(
+        &mut self,
+        scale_pct_x: f32,
+        scale_pct_y: f32,
+        rot_deg: f32,
+        flip_h: bool,
+        flip_v: bool,
+    ) -> bool {
+        self.commit_overlays();
+        if !self.is_active_layer_editable() {
+            return false;
+        }
+        let sx = (scale_pct_x / 100.0).clamp(0.05, 8.0);
+        let sy = (scale_pct_y / 100.0).clamp(0.05, 8.0);
+        let canvas_w = self.width;
+        let canvas_h = self.height;
+
+        self.push_structural_change(|doc| {
+            let Some(layer) = doc.layers.get_mut(doc.active_layer) else {
+                return;
+            };
+            let (bx, by, bw, bh) = layer
+                .buffer
+                .non_transparent_bounds()
+                .unwrap_or((0, 0, canvas_w, canvas_h));
+            let cx = bx as f32 + bw as f32 * 0.5;
+            let cy = by as f32 + bh as f32 * 0.5;
+
+            let transform_buf = |src: &PixelBuffer, fill: Rgba| -> PixelBuffer {
+                let mut patch = src.crop(bx, by, bw, bh);
+                if flip_h {
+                    patch = patch.flip_horizontal();
+                }
+                if flip_v {
+                    patch = patch.flip_vertical();
+                }
+                let nw = ((bw as f32 * sx).round() as u32).clamp(1, 8192);
+                let nh = ((bh as f32 * sy).round() as u32).clamp(1, 8192);
+                if nw != bw || nh != bh {
+                    patch = patch.scale(nw, nh, ResizeFilter::Bilinear);
+                }
+                if rot_deg.abs() > 0.05 {
+                    patch = patch.rotate_angle(rot_deg);
+                }
+                let mut dst = PixelBuffer::new(canvas_w, canvas_h, fill);
+                let ox = (cx - patch.width as f32 * 0.5).round() as i32;
+                let oy = (cy - patch.height as f32 * 0.5).round() as i32;
+                dst.blit_over(&patch, ox, oy, 1.0);
+                dst
+            };
+
+            layer.buffer = transform_buf(&layer.buffer, Rgba::TRANSPARENT);
+            if let Some(ref m) = layer.mask {
+                layer.mask = Some(transform_buf(m, Rgba::BLACK));
+            }
+        });
+        true
+    }
+
     /// Replace the active raster layer's pixel buffer with Undo support (used by AI Magic Eraser & Portrait Bokeh).
     pub fn replace_active_layer_buffer(&mut self, new_buf: PixelBuffer) {
         self.commit_overlays();
@@ -1517,13 +1592,29 @@ mod tests {
             assert!(mask.data.chunks_exact(4).any(|p| p[0] > 180));
         }
 
-        // 3. LaMa Inpainting (Magic Eraser)
+        // 3. LaMa Inpainting (Magic Eraser — verify clean crimson-red restoration, zero channel/range blowup!)
         if let Some(model) = ai_bg::resolve_installed_model(ai_bg::AiBgModel::LamaInpaint) {
-            let mut erase = SelectionMask::empty(128, 96);
-            erase.paint_circle(64.0, 48.0, 14.0);
-            let restored = ai_bg::compute_lama_inpaint(&img, &erase, &model)
+            let mut red_bg = PixelBuffer::new(200, 240, Rgba::rgb(185, 18, 22));
+            for y in 70..170 {
+                for x in 65..135 {
+                    red_bg.set_pixel(x, y, Rgba::rgb(240, 240, 240));
+                }
+            }
+            let mut erase = SelectionMask::empty(200, 240);
+            for y in 68..172 {
+                for x in 63..137 {
+                    erase.mask[y * 200 + x] = 255;
+                }
+            }
+            let restored = ai_bg::compute_lama_inpaint(&red_bg, &erase, &model)
                 .expect("LaMa inpainting ONNX inference must succeed");
-            assert_eq!((restored.width, restored.height), (128, 96));
+            assert_eq!((restored.width, restored.height), (200, 240));
+            let center = restored.get_pixel(100, 120);
+            assert!(
+                center.r > 120 && center.g < 75 && center.b < 75,
+                "LaMa center should reconstruct crimson background, got {:?}",
+                center
+            );
         }
 
         // 4. Real-ESRGAN x4v3 Super-Resolution (2x)
@@ -1543,17 +1634,27 @@ mod tests {
             assert_eq!((bokeh.width, bokeh.height), (128, 96));
         }
 
-        // 6. MobileSAM Encoder + Decoder (Click-to-Select)
+        // 6. MobileSAM Encoder + Decoder (verify exact coordinate alignment on non-square 399x501!)
         if let (Some(enc), Some(dec)) = (
             ai_bg::resolve_installed_model(ai_bg::AiBgModel::MobileSamEncoder),
             ai_bg::resolve_installed_model(ai_bg::AiBgModel::MobileSamDecoder),
         ) {
-            let emb = ai_bg::compute_sam_embeddings(&img, &enc)
+            let mut sam_img = PixelBuffer::new(399, 501, Rgba::rgb(150, 10, 10));
+            for y in 100..420 {
+                for x in 120..300 {
+                    sam_img.set_pixel(x, y, Rgba::rgb(225, 225, 225));
+                }
+            }
+            let emb = ai_bg::compute_sam_embeddings(&sam_img, &enc)
                 .expect("MobileSAM encoder ONNX inference must succeed");
-            let sel = ai_bg::compute_sam_point_mask(&emb, &[(64.0, 48.0, true)], &dec)
+            let sel = ai_bg::compute_sam_point_mask(&emb, &[(200.0, 250.0, true)], &dec)
                 .expect("MobileSAM decoder ONNX inference must succeed");
-            assert_eq!((sel.width, sel.height), (128, 96));
-            assert!(sel.bounds().is_some(), "MobileSAM should select the burgundy center object");
+            assert_eq!((sel.width, sel.height), (399, 501));
+            let (bx, by, bw, bh) = sel.bounds().expect("MobileSAM must detect centered object");
+            assert!(
+                bx >= 110 && bx <= 130 && by >= 90 && by <= 115 && bw >= 165 && bh >= 300,
+                "MobileSAM bbox must align accurately with (120,100,180x320), got ({bx},{by},{bw}x{bh})"
+            );
         }
     }
 }

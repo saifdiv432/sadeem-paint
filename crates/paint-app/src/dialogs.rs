@@ -10,16 +10,18 @@ use crate::state::AppState;
 use gtk4::glib;
 use gtk4::prelude::*;
 use gtk4::{
-    Align, Box as GtkBox, Button, CheckButton, DropDown, DrawingArea, Grid, Label, Orientation,
-    ProgressBar, Scale, SpinButton, StringList, Switch,
+    Align, Box as GtkBox, Button, CheckButton, DropDown, DrawingArea, FileDialog, FileFilter, Grid,
+    Label, Orientation, ProgressBar, Scale, SpinButton, StringList, Switch,
 };
+use gtk4::gio;
 use libadwaita as adw;
 use libadwaita::prelude::*;
 use sadeem_paint_core::ai_bg::{
     apply_depth_bokeh, compute_ai_foreground_mask_for, compute_depth_map, compute_instant_bg_mask,
     compute_lama_inpaint, compute_realesrgan_upscale, compute_sam_embeddings,
-    compute_sam_point_mask, download_model, is_model_downloaded, is_onnxruntime_available,
-    model_path, resolve_best_bg_model, resolve_installed_model, AiBgModel, SamImageEmbeddings,
+    compute_sam_point_mask, defringe_foreground_with_mask, download_model, is_model_downloaded,
+    is_onnxruntime_available, model_path, resolve_best_bg_model, resolve_installed_model,
+    AiBgModel, SamImageEmbeddings,
 };
 use sadeem_paint_core::buffer::{PixelBuffer, ResizeFilter};
 use sadeem_paint_core::color::Rgba;
@@ -295,42 +297,49 @@ pub fn show_layer_fx_dialog(
     dlg.present(Some(win));
 }
 
-/// Local Offline AI Background Removal (one-click instant using BiRefNet-general-lite 1024px when bundled!).
-/// Applies the result as a non-destructive editable Layer Mask!
+/// Local Offline AI Background Removal (one-click instant using IS-Net 1024px + Edge Color Decontamination!).
+/// Shows the persistent AI Spinner Overlay while processing and applies both defringed foreground + editable Layer Mask!
 pub fn show_ai_bg_dialog(
     win: &adw::ApplicationWindow,
     toast_overlay: &adw::ToastOverlay,
     state: Rc<RefCell<AppState>>,
     canvas: DrawingArea,
     on_sync: Rc<dyn Fn()>,
+    on_busy: Rc<dyn Fn(Option<&str>)>,
 ) {
-    // Fast path: if BiRefNet-general-lite (preferred 1024px) or Silueta is installed
-    // and native ONNX Runtime is available, run immediately in ONE click without modal friction!
     if is_onnxruntime_available() {
         if let Some((model_kind, installed_model)) = resolve_best_bg_model() {
             let src_buf = {
-                let st = state.borrow();
+                let mut st = state.borrow_mut();
+                if st.ai_busy {
+                    return;
+                }
+                st.ai_busy = true;
                 st.doc
                     .active_layer_ref()
                     .map(|l| l.buffer.clone())
                     .unwrap_or_else(|| st.doc.composite())
             };
-            toast_overlay.add_toast(adw::Toast::new(tr(StrKey::AiProcessing)));
-            let (tx, rx) = mpsc::channel::<Result<PixelBuffer, String>>();
+            on_busy(Some(tr(StrKey::AiProcessing)));
+            let (tx, rx) = mpsc::channel::<Result<(PixelBuffer, PixelBuffer), String>>();
             std::thread::spawn(move || {
-                let _ = tx.send(compute_ai_foreground_mask_for(
-                    &src_buf,
-                    model_kind,
-                    &installed_model,
-                ));
+                let res = compute_ai_foreground_mask_for(&src_buf, model_kind, &installed_model)
+                    .map(|mask| {
+                        let clean_fg = defringe_foreground_with_mask(&src_buf, &mask);
+                        (clean_fg, mask)
+                    });
+                let _ = tx.send(res);
             });
             let to_c = toast_overlay.clone();
+            let busy_c = on_busy.clone();
             glib::timeout_add_local(std::time::Duration::from_millis(60), move || {
                 if let Ok(res) = rx.try_recv() {
+                    busy_c(None);
+                    let mut st = state.borrow_mut();
+                    st.ai_busy = false;
                     match res {
-                        Ok(mask) => {
-                            let mut st = state.borrow_mut();
-                            st.doc.set_active_layer_mask(mask);
+                        Ok((clean_fg, mask)) => {
+                            st.doc.set_active_layer_bg_removed(clean_fg, mask);
                             st.invalidate();
                             drop(st);
                             to_c.add_toast(adw::Toast::new(tr(StrKey::AiDoneMask)));
@@ -338,6 +347,7 @@ pub fn show_ai_bg_dialog(
                             on_sync();
                         }
                         Err(err) => {
+                            drop(st);
                             to_c.add_toast(adw::Toast::new(&format!(
                                 "{}: {err}",
                                 tr(StrKey::ErrorTitle)
@@ -647,12 +657,10 @@ pub fn run_ai_magic_erase(
     state: Rc<RefCell<AppState>>,
     canvas: DrawingArea,
     on_sync: Rc<dyn Fn()>,
+    on_busy: Rc<dyn Fn(Option<&str>)>,
 ) {
     if !is_onnxruntime_available() {
-        toast_overlay.add_toast(adw::Toast::new(&format!(
-            "{}: onnxruntime not installed",
-            tr(StrKey::ErrorTitle)
-        )));
+        toast_overlay.add_toast(adw::Toast::new(tr(StrKey::ErrorTitle)));
         return;
     }
     if state.borrow().doc.is_active_layer_locked() {
@@ -684,7 +692,7 @@ pub fn run_ai_magic_erase(
         return;
     };
 
-    toast_overlay.add_toast(adw::Toast::new(tr(StrKey::AiProcessing)));
+    on_busy(Some(tr(StrKey::AiProcessing)));
     let (tx, rx) = mpsc::channel::<Result<PixelBuffer, String>>();
     std::thread::spawn(move || {
         let res = ensure_or_download_model(AiBgModel::LamaInpaint)
@@ -693,8 +701,10 @@ pub fn run_ai_magic_erase(
     });
 
     let to_c = toast_overlay.clone();
+    let busy_c = on_busy.clone();
     glib::timeout_add_local(std::time::Duration::from_millis(60), move || {
         if let Ok(res) = rx.try_recv() {
+            busy_c(None);
             let mut st = state.borrow_mut();
             st.ai_busy = false;
             match res {
@@ -889,12 +899,10 @@ pub fn show_ai_bokeh_dialog(
     state: Rc<RefCell<AppState>>,
     canvas: DrawingArea,
     on_sync: Rc<dyn Fn()>,
+    on_busy: Rc<dyn Fn(Option<&str>)>,
 ) {
     if !is_onnxruntime_available() {
-        toast_overlay.add_toast(adw::Toast::new(&format!(
-            "{}: onnxruntime not installed",
-            tr(StrKey::ErrorTitle)
-        )));
+        toast_overlay.add_toast(adw::Toast::new(tr(StrKey::ErrorTitle)));
         return;
     }
     if state.borrow().doc.is_active_layer_locked() {
@@ -913,7 +921,7 @@ pub fn show_ai_bokeh_dialog(
             .unwrap_or_else(|| st.doc.composite())
     };
     let src_for_thread = orig_buf.clone();
-    toast_overlay.add_toast(adw::Toast::new(tr(StrKey::AiComputingDepth)));
+    on_busy(Some(tr(StrKey::AiComputingDepth)));
 
     let (tx, rx) = mpsc::channel::<Result<PixelBuffer, String>>();
     std::thread::spawn(move || {
@@ -924,8 +932,10 @@ pub fn show_ai_bokeh_dialog(
 
     let win_c = win.clone();
     let to_c = toast_overlay.clone();
+    let busy_c = on_busy.clone();
     glib::timeout_add_local(std::time::Duration::from_millis(60), move || {
         if let Ok(res) = rx.try_recv() {
+            busy_c(None);
             state.borrow_mut().ai_busy = false;
             match res {
                 Ok(depth_map) => {
@@ -1102,22 +1112,20 @@ fn present_bokeh_controls(
     dlg.present(Some(win));
 }
 
-/// 5. AI Smart Object Click-to-Select (MobileSAM with cached image embeddings!).
+/// 5. AI Smart Object Click-to-Select (MobileSAM with cached image embeddings + persistent spinner overlay!).
 pub fn run_ai_smart_select_click(
     toast_overlay: &adw::ToastOverlay,
     state: Rc<RefCell<AppState>>,
     canvas: DrawingArea,
     on_sync: Rc<dyn Fn()>,
+    on_busy: Rc<dyn Fn(Option<&str>)>,
     px: f32,
     py: f32,
     is_foreground: bool,
     append_point: bool,
 ) {
     if !is_onnxruntime_available() {
-        toast_overlay.add_toast(adw::Toast::new(&format!(
-            "{}: onnxruntime not installed",
-            tr(StrKey::ErrorTitle)
-        )));
+        toast_overlay.add_toast(adw::Toast::new(tr(StrKey::ErrorTitle)));
         return;
     }
 
@@ -1150,7 +1158,7 @@ pub fn run_ai_smart_select_click(
     };
 
     if cached_emb.is_none() {
-        toast_overlay.add_toast(adw::Toast::new(tr(StrKey::AiEncodingImage)));
+        on_busy(Some(tr(StrKey::AiEncodingImage)));
     }
     canvas.queue_draw();
 
@@ -1172,8 +1180,10 @@ pub fn run_ai_smart_select_click(
     });
 
     let to_c = toast_overlay.clone();
+    let busy_c = on_busy.clone();
     glib::timeout_add_local(std::time::Duration::from_millis(40), move || {
         if let Ok(res) = rx.try_recv() {
+            busy_c(None);
             let mut st = state.borrow_mut();
             st.ai_busy = false;
             match res {
@@ -1198,6 +1208,415 @@ pub fn run_ai_smart_select_click(
         }
         glib::ControlFlow::Continue
     });
+}
+
+/// Photoshop/Photopea-style Pro Export Dialog:
+/// Format (PNG / JPEG / WebP / TIFF / BMP / GIF / ICO / ORA Editable Project),
+/// Quality slider (10–100%), Scale presets + custom W×H with aspect lock, and live estimated file size!
+pub fn show_export_dialog(
+    win: &adw::ApplicationWindow,
+    toast_overlay: &adw::ToastOverlay,
+    state: Rc<RefCell<AppState>>,
+    on_sync: Rc<dyn Fn()>,
+) {
+    let (comp_orig, orig_w, orig_h, base_stem) = {
+        let mut st = state.borrow_mut();
+        st.commit_active_text();
+        st.doc.commit_overlays();
+        let comp = st.doc.composite();
+        let stem = st
+            .doc
+            .file_path
+            .as_ref()
+            .and_then(|p| p.file_stem())
+            .and_then(|s| s.to_str())
+            .unwrap_or("sadeem-artwork")
+            .to_string();
+        (comp, st.doc.width, st.doc.height, stem)
+    };
+    let comp_rc = Rc::new(comp_orig);
+
+    let dlg = adw::Dialog::builder()
+        .title(tr(StrKey::ExportImage))
+        .content_width(430)
+        .build();
+    let content = GtkBox::new(Orientation::Vertical, 12);
+    content.set_margin_top(16);
+    content.set_margin_bottom(16);
+    content.set_margin_start(16);
+    content.set_margin_end(16);
+
+    let formats: &[(&str, &str)] = &[
+        ("PNG — Lossless + Alpha (.png)", "png"),
+        ("JPEG — Photo (.jpg)", "jpg"),
+        ("WebP — Modern Web (.webp)", "webp"),
+        ("TIFF — Print Lossless (.tiff)", "tiff"),
+        ("BMP — Uncompressed (.bmp)", "bmp"),
+        ("GIF (.gif)", "gif"),
+        ("ICO — Icon (.ico)", "ico"),
+        (tr(StrKey::EditableProjectOra), "ora"),
+    ];
+    let fmt_labels: Vec<&str> = formats.iter().map(|&(l, _)| l).collect();
+    let fmt_exts: Rc<Vec<&'static str>> =
+        Rc::new(formats.iter().map(|&(_, e)| e).collect());
+
+    let grid = Grid::new();
+    grid.set_row_spacing(10);
+    grid.set_column_spacing(12);
+
+    let fmt_dd = DropDown::new(Some(StringList::new(&fmt_labels)), gtk4::Expression::NONE);
+    fmt_dd.set_hexpand(true);
+
+    let lbl_q = Label::new(Some(tr(StrKey::ExportQuality)));
+    lbl_q.set_xalign(0.0);
+    let scale_q = make_slider(10.0, 100.0, 1.0, 92.0);
+    scale_q.set_hexpand(true);
+    lbl_q.set_visible(false);
+    scale_q.set_visible(false);
+
+    let scale_dd = DropDown::new(
+        Some(StringList::new(&["100%", "50%", "75%", "150%", "200%"])),
+        gtk4::Expression::NONE,
+    );
+    let sp_w = SpinButton::with_range(1.0, 16384.0, 1.0);
+    sp_w.set_value(orig_w as f64);
+    let sp_h = SpinButton::with_range(1.0, 16384.0, 1.0);
+    sp_h.set_value(orig_h as f64);
+    let chk_ar = CheckButton::with_label(tr(StrKey::KeepAspect));
+    chk_ar.set_active(true);
+
+    let lbl_est = Label::new(Some(""));
+    lbl_est.set_xalign(0.0);
+    lbl_est.add_css_class("dim-label");
+
+    let lbl_fmt = Label::new(Some(tr(StrKey::ExportFormat)));
+    lbl_fmt.set_xalign(0.0);
+    let lbl_sc = Label::new(Some(tr(StrKey::ExportScale)));
+    lbl_sc.set_xalign(0.0);
+    let lbl_w = Label::new(Some(tr(StrKey::WidthPx)));
+    lbl_w.set_xalign(0.0);
+    let lbl_h = Label::new(Some(tr(StrKey::HeightPx)));
+    lbl_h.set_xalign(0.0);
+
+    grid.attach(&lbl_fmt, 0, 0, 1, 1);
+    grid.attach(&fmt_dd, 1, 0, 1, 1);
+    grid.attach(&lbl_q, 0, 1, 1, 1);
+    grid.attach(&scale_q, 1, 1, 1, 1);
+    grid.attach(&lbl_sc, 0, 2, 1, 1);
+    grid.attach(&scale_dd, 1, 2, 1, 1);
+    grid.attach(&lbl_w, 0, 3, 1, 1);
+    grid.attach(&sp_w, 1, 3, 1, 1);
+    grid.attach(&lbl_h, 0, 4, 1, 1);
+    grid.attach(&sp_h, 1, 4, 1, 1);
+    grid.attach(&chk_ar, 0, 5, 2, 1);
+    content.append(&grid);
+    content.append(&lbl_est);
+
+    let ar_guard = Rc::new(RefCell::new(false));
+    let ratio = orig_w as f64 / orig_h.max(1) as f64;
+
+    let refresh_est = {
+        let f_dd = fmt_dd.clone();
+        let exts = fmt_exts.clone();
+        let sq = scale_q.clone();
+        let lq = lbl_q.clone();
+        let sw = sp_w.clone();
+        let sh = sp_h.clone();
+        let le = lbl_est.clone();
+        let comp = comp_rc.clone();
+        Rc::new(move || {
+            let ext = exts.get(f_dd.selected() as usize).copied().unwrap_or("png");
+            let is_jpg = ext == "jpg";
+            lq.set_visible(is_jpg);
+            sq.set_visible(is_jpg);
+            if ext == "ora" {
+                le.set_text(tr(StrKey::EditableProjectOra));
+                return;
+            }
+            let tw = sw.value().round() as u32;
+            let th = sh.value().round() as u32;
+            let sample = if tw == comp.width && th == comp.height {
+                (*comp).clone()
+            } else {
+                comp.scale(tw.max(1), th.max(1), ResizeFilter::Bilinear)
+            };
+            if let Ok(bytes) = sample.encode_format(ext, sq.value().round() as u8) {
+                let kb = bytes.len() as f64 / 1024.0;
+                let sz_str = if kb >= 1024.0 {
+                    format!("{:.2} MB", kb / 1024.0)
+                } else {
+                    format!("{:.1} KB", kb)
+                };
+                le.set_text(&format!(
+                    "{}: {sz_str}  ({tw} × {th})",
+                    tr(StrKey::EstimatedSize)
+                ));
+            }
+        })
+    };
+    refresh_est();
+
+    {
+        let r = refresh_est.clone();
+        fmt_dd.connect_selected_notify(move |_| r());
+    }
+    {
+        let r = refresh_est.clone();
+        scale_q.connect_value_changed(move |_| r());
+    }
+    {
+        let sw = sp_w.clone();
+        let sh = sp_h.clone();
+        let g = ar_guard.clone();
+        let r = refresh_est.clone();
+        scale_dd.connect_selected_notify(move |dd| {
+            let mult = match dd.selected() {
+                1 => 0.5,
+                2 => 0.75,
+                3 => 1.5,
+                4 => 2.0,
+                _ => 1.0,
+            };
+            *g.borrow_mut() = true;
+            sw.set_value((orig_w as f64 * mult).round().max(1.0));
+            sh.set_value((orig_h as f64 * mult).round().max(1.0));
+            *g.borrow_mut() = false;
+            r();
+        });
+    }
+    {
+        let sh = sp_h.clone();
+        let chk = chk_ar.clone();
+        let g = ar_guard.clone();
+        let r = refresh_est.clone();
+        sp_w.connect_value_changed(move |w| {
+            if *g.borrow() {
+                return;
+            }
+            if chk.is_active() {
+                *g.borrow_mut() = true;
+                sh.set_value((w.value() / ratio).round().max(1.0));
+                *g.borrow_mut() = false;
+            }
+            r();
+        });
+    }
+    {
+        let sw = sp_w.clone();
+        let chk = chk_ar.clone();
+        let g = ar_guard.clone();
+        let r = refresh_est.clone();
+        sp_h.connect_value_changed(move |h| {
+            if *g.borrow() {
+                return;
+            }
+            if chk.is_active() {
+                *g.borrow_mut() = true;
+                sw.set_value((h.value() * ratio).round().max(1.0));
+                *g.borrow_mut() = false;
+            }
+            r();
+        });
+    }
+
+    let btn_row = GtkBox::new(Orientation::Horizontal, 8);
+    btn_row.set_halign(Align::End);
+    let b_can = Button::with_label(tr(StrKey::Cancel));
+    b_can.add_css_class("sadeem-pill-btn");
+    let b_exp = Button::with_label(tr(StrKey::Export));
+    b_exp.add_css_class("sadeem-primary-btn");
+    btn_row.append(&b_can);
+    btn_row.append(&b_exp);
+    content.append(&btn_row);
+
+    let tb_view = adw::ToolbarView::new();
+    tb_view.add_top_bar(&adw::HeaderBar::new());
+    tb_view.set_content(Some(&content));
+    dlg.set_child(Some(&tb_view));
+
+    let d1 = dlg.clone();
+    b_can.connect_clicked(move |_| {
+        d1.close();
+    });
+
+    let d2 = dlg.clone();
+    let win_c = win.clone();
+    let to_c = toast_overlay.clone();
+    let exts_c = fmt_exts.clone();
+    b_exp.connect_clicked(move |_| {
+        let ext = exts_c
+            .get(fmt_dd.selected() as usize)
+            .copied()
+            .unwrap_or("png")
+            .to_string();
+        let q = scale_q.value().round() as u8;
+        let tw = sp_w.value().round() as u32;
+        let th = sp_h.value().round() as u32;
+        d2.close();
+
+        let fd = FileDialog::builder()
+            .title(tr(StrKey::ExportImage))
+            .initial_name(&format!("{base_stem}.{ext}"))
+            .build();
+        let filters = gio::ListStore::new::<FileFilter>();
+        let f = FileFilter::new();
+        f.set_name(Some(&format!("*.{ext}")));
+        f.add_pattern(&format!("*.{ext}"));
+        filters.append(&f);
+        fd.set_filters(Some(&filters));
+
+        let st_s = state.clone();
+        let comp_s = comp_rc.clone();
+        let to_s = to_c.clone();
+        let sy_s = on_sync.clone();
+        fd.save(Some(&win_c), gio::Cancellable::NONE, move |res| {
+            if let Ok(file) = res {
+                if let Some(mut path) = file.path() {
+                    if path.extension().is_none() {
+                        path.set_extension(&ext);
+                    }
+                    let save_res = if ext == "ora" {
+                        st_s.borrow_mut().doc.save_file(&path)
+                    } else {
+                        let buf = if tw == comp_s.width && th == comp_s.height {
+                            (*comp_s).clone()
+                        } else {
+                            comp_s.scale(tw.max(1), th.max(1), ResizeFilter::Bilinear)
+                        };
+                        buf.encode_format(&ext, q)
+                            .and_then(|bytes| std::fs::write(&path, bytes).map_err(|e| e.to_string()))
+                    };
+                    match save_res {
+                        Ok(()) => {
+                            to_s.add_toast(adw::Toast::new(tr(StrKey::SavedOk)));
+                            sy_s();
+                        }
+                        Err(e) => {
+                            to_s.add_toast(adw::Toast::new(&format!(
+                                "{}: {e}",
+                                tr(StrKey::ErrorTitle)
+                            )));
+                        }
+                    }
+                }
+            }
+        });
+    });
+
+    dlg.present(Some(win));
+}
+
+/// Photoshop-style Transform Active Layer (`Ctrl+T`): Scale X/Y (%), Rotation (°), Flip H/V on ONLY the active layer!
+pub fn show_transform_layer_dialog(
+    win: &adw::ApplicationWindow,
+    state: Rc<RefCell<AppState>>,
+    canvas: DrawingArea,
+    on_sync: Rc<dyn Fn()>,
+) {
+    if state.borrow().doc.is_active_layer_locked() {
+        show_original_protected_dialog(win, state, canvas, on_sync);
+        return;
+    }
+    let dlg = adw::Dialog::builder()
+        .title(tr(StrKey::TransformLayer))
+        .content_width(360)
+        .build();
+    let content = GtkBox::new(Orientation::Vertical, 12);
+    content.set_margin_top(16);
+    content.set_margin_bottom(16);
+    content.set_margin_start(16);
+    content.set_margin_end(16);
+
+    let grid = Grid::new();
+    grid.set_row_spacing(10);
+    grid.set_column_spacing(12);
+
+    let sp_sx = SpinButton::with_range(10.0, 400.0, 5.0);
+    sp_sx.set_value(100.0);
+    let sp_sy = SpinButton::with_range(10.0, 400.0, 5.0);
+    sp_sy.set_value(100.0);
+    let chk_link = CheckButton::with_label(tr(StrKey::KeepAspect));
+    chk_link.set_active(true);
+    let sp_rot = SpinButton::with_range(-180.0, 180.0, 1.0);
+    sp_rot.set_value(0.0);
+    let chk_fh = CheckButton::with_label(tr(StrKey::FlipH));
+    let chk_fv = CheckButton::with_label(tr(StrKey::FlipV));
+
+    let guard = Rc::new(RefCell::new(false));
+    {
+        let sy = sp_sy.clone();
+        let cl = chk_link.clone();
+        let g = guard.clone();
+        sp_sx.connect_value_changed(move |x| {
+            if *g.borrow() || !cl.is_active() {
+                return;
+            }
+            *g.borrow_mut() = true;
+            sy.set_value(x.value());
+            *g.borrow_mut() = false;
+        });
+    }
+    {
+        let sx = sp_sx.clone();
+        let cl = chk_link.clone();
+        let g = guard.clone();
+        sp_sy.connect_value_changed(move |y| {
+            if *g.borrow() || !cl.is_active() {
+                return;
+            }
+            *g.borrow_mut() = true;
+            sx.set_value(y.value());
+            *g.borrow_mut() = false;
+        });
+    }
+
+    grid.attach(&Label::new(Some(&format!("{} X", tr(StrKey::ScalePercent)))), 0, 0, 1, 1);
+    grid.attach(&sp_sx, 1, 0, 1, 1);
+    grid.attach(&Label::new(Some(&format!("{} Y", tr(StrKey::ScalePercent)))), 0, 1, 1, 1);
+    grid.attach(&sp_sy, 1, 1, 1, 1);
+    grid.attach(&chk_link, 0, 2, 2, 1);
+    grid.attach(&Label::new(Some(tr(StrKey::RotationDeg))), 0, 3, 1, 1);
+    grid.attach(&sp_rot, 1, 3, 1, 1);
+    grid.attach(&chk_fh, 0, 4, 1, 1);
+    grid.attach(&chk_fv, 1, 4, 1, 1);
+    content.append(&grid);
+
+    let btn_row = GtkBox::new(Orientation::Horizontal, 8);
+    btn_row.set_halign(Align::End);
+    let b_can = Button::with_label(tr(StrKey::Cancel));
+    b_can.add_css_class("sadeem-pill-btn");
+    let b_ok = Button::with_label(tr(StrKey::Apply));
+    b_ok.add_css_class("sadeem-primary-btn");
+    btn_row.append(&b_can);
+    btn_row.append(&b_ok);
+    content.append(&btn_row);
+
+    let tb_view = adw::ToolbarView::new();
+    tb_view.add_top_bar(&adw::HeaderBar::new());
+    tb_view.set_content(Some(&content));
+    dlg.set_child(Some(&tb_view));
+
+    let d1 = dlg.clone();
+    b_can.connect_clicked(move |_| {
+        d1.close();
+    });
+    let d2 = dlg.clone();
+    b_ok.connect_clicked(move |_| {
+        let mut st = state.borrow_mut();
+        st.doc.transform_active_layer(
+            sp_sx.value() as f32,
+            sp_sy.value() as f32,
+            sp_rot.value() as f32,
+            chk_fh.is_active(),
+            chk_fv.is_active(),
+        );
+        st.invalidate();
+        drop(st);
+        d2.close();
+        canvas.queue_draw();
+        on_sync();
+    });
+    dlg.present(Some(win));
 }
 
 fn make_slider(min: f64, max: f64, step: f64, val: f64) -> Scale {

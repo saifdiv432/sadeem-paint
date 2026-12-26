@@ -1,20 +1,13 @@
-//! Custom crisp 16x16 symbolic SVG tool icons designed exclusively for Sadeem Paint.
-//! Rendered natively via Cairo + GdkPixbuf/GTK Image using `currentColor` so every tool
-//! (Eraser, Magic Wand, Lasso, Shapes, Crop, Blur Drop, Paint Bucket, etc.) has an unmistakable,
-//! crisp, unified stroke silhouette in both Light and Dark Libadwaita themes!
+//! Custom crisp 16x16 PURE-FILL symbolic SVG tool icons designed exclusively for Sadeem Paint.
+//! Every single icon uses solid filled paths/rects (ZERO stroke-only paths, ZERO stroke-dasharray)
+//! so GTK 4.20+'s symbolic SVG paintable engine renders every glyph razor-sharp in both Light & Dark themes!
 
 use gtk4::gdk;
 use gtk4::glib;
 use gtk4::Image;
 use sadeem_paint_core::shapes::ShapeKind;
 
-/// Build a crisp GTK4 `Image` widget from an embedded SVG snippet, tinted with current theme fg.
 pub fn svg_icon(svg_body: &str, size: i32) -> Image {
-    // Use high-contrast light/dark neutral tone via SVG + symbolic class (GTK4 recolors symbolic SVGs
-    // loaded from MemoryTexture when using dark/light aware color, or we render cleanly with #bebebe/#2e3436).
-    // Even better: GTK4 `Image::from_paintable` with `gdk::Texture` from `svg` via `gdk_pixbuf::PixbufLoader`
-    // supports full SVG rendering; to adapt automatically to Dark & Light themes we write the SVG to
-    // a tiny in-memory GIcon/Texture or use `gtk4::IconTheme` custom resource dir!
     let img = Image::new();
     img.set_pixel_size(size);
     if let Some(tex) = render_symbolic_svg_texture(svg_body, size) {
@@ -23,9 +16,8 @@ pub fn svg_icon(svg_body: &str, size: i32) -> Image {
     img
 }
 
-/// Register all Sadeem Paint custom symbolic icons into a user/temp icon theme directory once at startup
-/// so GTK4's native `IconTheme` recolors EVERY `-symbolic.svg` icon with the exact Libadwaita
-/// `@window_fg_color` automatically in both Light and Dark mode!
+/// Register all Sadeem Paint custom symbolic icons into cache dir once at startup so GTK4's native
+/// IconTheme recolors EVERY `-symbolic.svg` icon with Libadwaita `@window_fg_color`.
 pub fn register_custom_icon_theme() {
     let dir = icon_theme_dir();
     let apps_dir = dir.join("hicolor/scalable/actions");
@@ -37,14 +29,11 @@ pub fn register_custom_icon_theme() {
             );
             let _ = std::fs::write(path, full);
         }
-        // Also write minimal index.theme so GTK IconTheme indexes it cleanly
         let index_path = dir.join("hicolor/index.theme");
-        if !index_path.exists() {
-            let _ = std::fs::write(
-                index_path,
-                "[Icon Theme]\nName=Hicolor\nDirectories=scalable/actions\n\n[scalable/actions]\nSize=16\nType=Scalable\n",
-            );
-        }
+        let _ = std::fs::write(
+            index_path,
+            "[Icon Theme]\nName=Hicolor\nDirectories=scalable/actions\n\n[scalable/actions]\nSize=16\nType=Scalable\n",
+        );
         if let Some(disp) = gdk::Display::default() {
             let theme = gtk4::IconTheme::for_display(&disp);
             theme.add_search_path(&dir);
@@ -59,7 +48,7 @@ fn icon_theme_dir() -> std::path::PathBuf {
             let h = std::env::var("HOME").unwrap_or_else(|_| "/tmp".to_string());
             std::path::PathBuf::from(h).join(".cache")
         });
-    base.join("sadeem-paint-icons-v4")
+    base.join("sadeem-paint-icons-v5")
 }
 
 fn render_symbolic_svg_texture(svg_body: &str, size: i32) -> Option<gdk::Texture> {
@@ -96,124 +85,125 @@ pub const ICON_AI_STUDIO: &str = "sadeem-ai-studio-symbolic";
 pub const ICON_DESELECT: &str = "sadeem-deselect-symbolic";
 
 const ALL_TOOL_SVGS: &[(&str, &str)] = &[
-    // Move Tool (4-way directional arrows)
+    // Move Tool (crisp 4-way arrows — pure fill)
     (
         ICON_MOVE,
-        r##"<path d="M8 1.5 L8 14.5 M1.5 8 L14.5 8 M5.6 3.9 L8 1.5 L10.4 3.9 M5.6 12.1 L8 14.5 L10.4 12.1 M3.9 5.6 L1.5 8 L3.9 10.4 M12.1 5.6 L14.5 8 L12.1 10.4" fill="none" stroke="#bebebe" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>"##,
+        r##"<path fill="#bebebe" d="M8 1 L10.6 4 H8.8 V7.2 H12 V5.4 L15 8 L12 10.6 V8.8 H8.8 V12 H10.6 L8 15 L5.4 12 H7.2 V8.8 H4 V10.6 L1 8 L4 5.4 V7.2 H7.2 V4 H5.4 Z"/>"##,
     ),
-    // Dashed selection rectangle
+    // Rectangle Select (8 crisp dashed segments — pure fill!)
     (
         ICON_SELECT_RECT,
-        r##"<rect x="2.2" y="2.2" width="11.6" height="11.6" rx="1.2" fill="none" stroke="#bebebe" stroke-width="1.5" stroke-dasharray="2.4 1.8"/>"##,
+        r##"<path fill="#bebebe" d="M2 2 H5 V3.6 H3.6 V5 H2 Z M6.5 2 H9.5 V3.6 H6.5 Z M11 2 H14 V5 H12.4 V3.6 H11 Z M12.4 6.5 H14 V9.5 H12.4 Z M12.4 11 H14 V14 H11 V12.4 H12.4 Z M6.5 12.4 H9.5 V14 H6.5 Z M2 11 H3.6 V12.4 H5 V14 H2 Z M2 6.5 H3.6 V9.5 H2 Z"/>"##,
     ),
-    // True Free-form Lasso loop with knot
+    // Free-form Lasso (pure fill ring + knot)
     (
         ICON_SELECT_LASSO,
-        r##"<path d="M4.2 11.2 C1.8 9.4, 2.0 4.6, 5.8 3.0 C9.5 1.6, 13.8 3.6, 13.5 7.2 C13.2 10.2, 9.6 11.8, 6.2 11.4" fill="none" stroke="#bebebe" stroke-width="1.5" stroke-linecap="round"/><circle cx="5.2" cy="11.5" r="1.4" fill="none" stroke="#bebebe" stroke-width="1.3"/><path d="M5.2 12.9 L4.0 14.8" stroke="#bebebe" stroke-width="1.4" stroke-linecap="round"/>"##,
+        r##"<path fill="#bebebe" fill-rule="evenodd" d="M8 2 C4.2 2 1.5 4.4 1.5 7.4 C1.5 9.6 3.0 11.3 5.2 12.0 L4.1 14.5 L5.6 15.1 L6.7 12.4 C7.1 12.5 7.6 12.6 8 12.6 C11.8 12.6 14.5 10.2 14.5 7.3 C14.5 4.4 11.8 2 8 2 Z M8 3.6 C10.8 3.6 12.9 5.3 12.9 7.3 C12.9 9.4 10.8 11.0 8 11.0 C5.2 11.0 3.1 9.4 3.1 7.4 C3.1 5.3 5.2 3.6 8 3.6 Z"/>"##,
     ),
-    // True Magic Wand (diagonal wand + 3 crisp sparkles)
+    // Magic Wand (diagonal wand + 4-pt sparkle + dots — pure fill)
     (
         ICON_MAGIC_WAND,
-        r##"<path d="M2.2 13.8 L10.2 5.8" stroke="#bebebe" stroke-width="1.9" stroke-linecap="round"/><path d="M8.6 7.4 L10.2 5.8" stroke="#bebebe" stroke-width="2.4" stroke-linecap="round"/><path d="M12.2 1.4 L12.7 3.0 L14.3 3.5 L12.7 4.0 L12.2 5.6 L11.7 4.0 L10.1 3.5 L11.7 3.0 Z" fill="#bebebe"/><circle cx="7.4" cy="2.8" r="0.9" fill="#bebebe"/><circle cx="13.4" cy="8.4" r="0.9" fill="#bebebe"/>"##,
+        r##"<path fill="#bebebe" d="M1.6 13.0 L9.4 5.2 L10.8 6.6 L3.0 14.4 Z M12.2 1.2 L12.8 3.0 L14.6 3.6 L12.8 4.2 L12.2 6.0 L11.6 4.2 L9.8 3.6 L11.6 3.0 Z M7.0 2.0 A1.0 1.0 0 1 0 7.0 4.0 A1.0 1.0 0 1 0 7.0 2.0 Z M13.4 8.0 A1.0 1.0 0 1 0 13.4 10.0 A1.0 1.0 0 1 0 13.4 8.0 Z"/>"##,
     ),
-    // True Artist Paintbrush
+    // Paintbrush (pure fill)
     (
         ICON_BRUSH,
-        r##"<path d="M13.6 2.4 C14.2 3.0, 14.2 4.0, 13.5 4.7 L8.3 9.9 L6.1 7.7 L11.3 2.5 C12.0 1.8, 13.0 1.8, 13.6 2.4 Z" fill="#bebebe"/><path d="M5.8 8.3 C4.3 8.7, 3.6 9.8, 3.4 11.3 C3.2 12.3, 2.4 12.9, 1.8 13.2 C3.4 14.1, 5.7 13.8, 6.8 12.6 C7.6 11.7, 7.8 10.6, 7.6 10.0 Z" fill="#bebebe"/>"##,
+        r##"<path fill="#bebebe" d="M13.6 2.4 C14.2 3.0 14.2 4.0 13.5 4.7 L8.3 9.9 L6.1 7.7 L11.3 2.5 C12.0 1.8 13.0 1.8 13.6 2.4 Z M5.8 8.3 C4.3 8.7 3.6 9.8 3.4 11.3 C3.2 12.3 2.4 12.9 1.8 13.2 C3.4 14.1 5.7 13.8 6.8 12.6 C7.6 11.7 7.8 10.6 7.6 10.0 Z"/>"##,
     ),
-    // True Angled Eraser (NOT a delete/backspace icon!)
+    // Angled Two-Tone Eraser (pure fill — unmistakable eraser!)
     (
         ICON_ERASER,
-        r##"<path d="M9.6 2.4 L13.8 6.6 C14.3 7.1, 14.3 7.9, 13.8 8.4 L8.5 13.7 L4.6 13.7 L2.2 11.3 C1.7 10.8, 1.7 10.0, 2.2 9.5 L7.8 2.4 C8.3 1.9, 9.1 1.9, 9.6 2.4 Z" fill="none" stroke="#bebebe" stroke-width="1.5" stroke-linejoin="round"/><path d="M5.5 6.4 L10.5 11.4" stroke="#bebebe" stroke-width="1.4"/><path d="M7.5 13.7 L14.0 13.7" stroke="#bebebe" stroke-width="1.5" stroke-linecap="round"/>"##,
+        r##"<path fill="#bebebe" fill-rule="evenodd" d="M9.6 2.1 L14.2 6.7 C14.7 7.2 14.7 8.1 14.2 8.6 L9.0 13.8 H4.4 L1.8 11.2 C1.3 10.7 1.3 9.8 1.8 9.3 L7.7 2.1 C8.2 1.6 9.1 1.6 9.6 2.1 Z M6.1 6.7 L3.2 10.2 L5.1 12.2 H8.3 L10.0 10.5 Z M7.6 13.0 H14.5 V14.6 H7.6 Z"/>"##,
     ),
-    // Tilted Paint Bucket with pouring droplet
+    // Paint Bucket + Droplet (pure fill)
     (
         ICON_FILL,
-        r##"<path d="M3.2 7.8 L8.4 2.6 L13.2 7.4 L8.0 12.6 C7.4 13.2, 6.4 13.2, 5.8 12.6 L3.2 10.0 C2.6 9.4, 2.6 8.4, 3.2 7.8 Z" fill="none" stroke="#bebebe" stroke-width="1.5" stroke-linejoin="round"/><path d="M5.4 2.0 L8.4 5.0" stroke="#bebebe" stroke-width="1.4" stroke-linecap="round"/><path d="M13.5 9.6 C13.5 9.6, 15.0 11.6, 15.0 12.7 C15.0 13.6, 14.3 14.3, 13.5 14.3 C12.7 14.3, 12.0 13.6, 12.0 12.7 C12.0 11.6, 13.5 9.6, 13.5 9.6 Z" fill="#bebebe"/>"##,
+        r##"<path fill="#bebebe" fill-rule="evenodd" d="M8.4 2.0 L13.4 7.0 L8.2 12.2 C7.5 12.9 6.3 12.9 5.6 12.2 L2.8 9.4 C2.1 8.7 2.1 7.5 2.8 6.8 L6.2 3.4 L5.0 2.2 L6.1 1.1 L7.3 2.3 Z M8.4 4.2 L4.2 8.4 L6.9 11.1 L11.1 6.9 Z M13.6 9.2 C13.6 9.2 15.2 11.4 15.2 12.6 C15.2 13.6 14.5 14.4 13.6 14.4 C12.7 14.4 12.0 13.6 12.0 12.6 C12.0 11.4 13.6 9.2 13.6 9.2 Z"/>"##,
     ),
-    // Gradient square (solid -> halftone bars)
+    // Gradient (frame + 3 stepped opacity strips — pure fill)
     (
         ICON_GRADIENT,
-        r##"<rect x="2" y="2" width="12" height="12" rx="1.8" fill="none" stroke="#bebebe" stroke-width="1.4"/><rect x="2.6" y="2.6" width="4.2" height="10.8" fill="#bebebe"/><rect x="7.4" y="2.6" width="2.2" height="10.8" fill="#bebebe" fill-opacity="0.55"/><rect x="10.4" y="2.6" width="1.6" height="10.8" fill="#bebebe" fill-opacity="0.25"/>"##,
+        r##"<path fill="#bebebe" fill-rule="evenodd" d="M1.5 2.0 H14.5 V14.0 H1.5 Z M3.0 3.5 V12.5 H13.0 V3.5 Z"/><rect x="3.2" y="3.7" width="3.4" height="8.6" fill="#bebebe"/><rect x="6.8" y="3.7" width="2.8" height="8.6" fill="#bebebe" fill-opacity="0.55"/><rect x="9.8" y="3.7" width="2.2" height="8.6" fill="#bebebe" fill-opacity="0.25"/>"##,
     ),
-    // Crisp Serif/Sans Typography 'T'
+    // Crisp Bold Typography 'T' (PURE FILL — never renders blank!)
     (
         ICON_TEXT,
-        r##"<path d="M3.0 3.2 L13.0 3.2 M8.0 3.2 L8.0 13.4 M5.8 13.4 L10.2 13.4 M3.0 3.2 L3.0 5.0 M13.0 3.2 L13.0 5.0" fill="none" stroke="#bebebe" stroke-width="1.7" stroke-linecap="round"/>"##,
+        r##"<path fill="#bebebe" d="M2.2 2.4 H13.8 V5.0 H12.1 V4.0 H8.9 V12.2 H10.6 V13.8 H5.4 V12.2 H7.1 V4.0 H3.9 V5.0 H2.2 Z"/>"##,
     ),
-    // Geometric Shapes cluster (square + circle + triangle)
+    // Geometric Shapes (hollow square + hollow circle + solid triangle — pure fill)
     (
         ICON_SHAPES,
-        r##"<rect x="2" y="2" width="6.2" height="6.2" rx="1" fill="none" stroke="#bebebe" stroke-width="1.4"/><circle cx="11.2" cy="10.8" r="3.1" fill="none" stroke="#bebebe" stroke-width="1.4"/><path d="M4.8 14.0 L2.0 14.0 L4.8 9.6 L7.6 14.0 Z" fill="#bebebe"/>"##,
+        r##"<path fill="#bebebe" fill-rule="evenodd" d="M1.8 1.8 H8.4 V8.4 H1.8 Z M3.3 3.3 V6.9 H6.9 V3.3 Z M11.2 7.4 A3.4 3.4 0 1 0 11.2 14.2 A3.4 3.4 0 1 0 11.2 7.4 Z M11.2 8.9 A1.9 1.9 0 1 1 11.2 12.7 A1.9 1.9 0 1 1 11.2 8.9 Z M4.9 9.4 L1.8 14.2 H8.0 Z"/>"##,
     ),
-    // True Eyedropper pipette
+    // Eyedropper (pure fill)
     (
         ICON_EYEDROPPER,
-        r##"<path d="M10.5 2.0 C11.4 1.1, 12.8 1.1, 13.7 2.0 C14.6 2.9, 14.6 4.3, 13.7 5.2 L12.0 6.9 L9.1 4.0 Z" fill="#bebebe"/><path d="M8.6 3.5 L12.5 7.4" stroke="#bebebe" stroke-width="1.8" stroke-linecap="round"/><path d="M9.6 6.4 L4.4 11.6 L3.0 13.8 L5.2 12.4 L10.4 7.2" fill="none" stroke="#bebebe" stroke-width="1.5" stroke-linejoin="round"/>"##,
+        r##"<path fill="#bebebe" fill-rule="evenodd" d="M10.4 1.9 C11.3 1.0 12.8 1.0 13.7 1.9 C14.6 2.8 14.6 4.3 13.7 5.2 L12.3 6.6 L13.1 7.4 L12.0 8.5 L11.1 7.6 L5.6 13.1 L2.0 14.0 L2.9 10.4 L8.4 4.9 L7.5 4.0 L8.6 2.9 L9.4 3.7 Z M9.4 6.0 L4.3 11.1 L3.9 12.1 L4.9 11.7 L10.0 6.6 Z"/>"##,
     ),
-    // Numbered Step Stamp ①
+    // Numbered Step Stamp ① (pure fill ring + '1')
     (
         ICON_STEP_STAMP,
-        r##"<circle cx="8" cy="8" r="6.2" fill="none" stroke="#bebebe" stroke-width="1.6"/><path d="M6.8 6.0 L8.3 4.8 L8.3 11.2 M6.8 11.2 L9.8 11.2" fill="none" stroke="#bebebe" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>"##,
+        r##"<path fill="#bebebe" fill-rule="evenodd" d="M8 1.4 A6.6 6.6 0 1 0 8 14.6 A6.6 6.6 0 1 0 8 1.4 Z M8 3.0 A5.0 5.0 0 1 1 8 13.0 A5.0 5.0 0 1 1 8 3.0 Z M7.5 4.8 H8.9 V10.2 H10.2 V11.5 H6.0 V10.2 H7.3 V6.6 L6.1 7.2 V5.8 Z"/>"##,
     ),
-    // Blur Water Droplet
+    // Blur Water Droplet (pure fill)
     (
         ICON_BLUR_DROP,
-        r##"<path d="M8.0 1.8 C8.0 1.8, 13.0 7.2, 13.0 10.2 C13.0 12.9, 10.8 14.6, 8.0 14.6 C5.2 14.6, 3.0 12.9, 3.0 10.2 C3.0 7.2, 8.0 1.8, 8.0 1.8 Z" fill="none" stroke="#bebebe" stroke-width="1.5"/><path d="M8.0 4.6 C9.6 7.0, 10.8 8.8, 10.8 10.2 C10.8 11.7, 9.5 12.6, 8.0 12.6 Z" fill="#bebebe" fill-opacity="0.55"/>"##,
+        r##"<path fill="#bebebe" fill-rule="evenodd" d="M8.0 1.4 C8.0 1.4 13.2 7.0 13.2 10.2 C13.2 13.0 10.9 14.8 8.0 14.8 C5.1 14.8 2.8 13.0 2.8 10.2 C2.8 7.0 8.0 1.4 8.0 1.4 Z M8.0 3.8 C6.4 5.8 4.4 8.4 4.4 10.2 C4.4 12.0 6.0 13.2 8.0 13.2 V3.8 Z"/>"##,
     ),
-    // True Crop Tool corners
+    // Crop Tool (pure fill interlocking L corners)
     (
         ICON_CROP,
-        r##"<path d="M4.5 1.8 L4.5 11.5 L14.2 11.5 M1.8 4.5 L11.5 4.5 L11.5 14.2" fill="none" stroke="#bebebe" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>"##,
+        r##"<path fill="#bebebe" d="M4.0 1.5 H5.6 V10.4 H14.5 V12.0 H12.0 V14.5 H10.4 V12.0 H4.0 V5.6 H1.5 V4.0 H4.0 Z M7.0 4.0 H12.0 V9.0 H10.4 V5.6 H7.0 Z"/>"##,
     ),
-    // Magnifier Zoom
+    // Magnifier Zoom (pure fill ring + handle + plus)
     (
         ICON_ZOOM,
-        r##"<circle cx="6.8" cy="6.8" r="4.6" fill="none" stroke="#bebebe" stroke-width="1.6"/><path d="M10.4 10.4 L14.2 14.2" stroke="#bebebe" stroke-width="1.8" stroke-linecap="round"/><path d="M5.0 6.8 L8.6 6.8 M6.8 5.0 L6.8 8.6" stroke="#bebebe" stroke-width="1.3" stroke-linecap="round"/>"##,
+        r##"<path fill="#bebebe" fill-rule="evenodd" d="M6.8 1.8 A5.0 5.0 0 1 0 6.8 11.8 A5.0 5.0 0 1 0 6.8 1.8 Z M6.8 3.4 A3.4 3.4 0 1 1 6.8 10.2 A3.4 3.4 0 1 1 6.8 3.4 Z M10.1 11.3 L11.3 10.1 L14.6 13.4 L13.4 14.6 Z M6.1 4.8 H7.5 V6.1 H8.8 V7.5 H7.5 V8.8 H6.1 V7.5 H4.8 V6.1 H6.1 Z"/>"##,
     ),
-    // Lock / Unlock
+    // Lock (pure fill)
     (
         ICON_LOCK,
-        r##"<rect x="3.5" y="7.2" width="9" height="6.8" rx="1.5" fill="none" stroke="#bebebe" stroke-width="1.5"/><path d="M5.5 7.2 L5.5 5.0 C5.5 3.4, 6.6 2.2, 8.0 2.2 C9.4 2.2, 10.5 3.4, 10.5 5.0 L10.5 7.2" fill="none" stroke="#bebebe" stroke-width="1.5"/>"##,
+        r##"<path fill="#bebebe" fill-rule="evenodd" d="M8 2.0 C6.2 2.0 4.8 3.4 4.8 5.2 V7.0 H3.5 C2.8 7.0 2.4 7.5 2.4 8.2 V13.2 C2.4 13.9 2.8 14.4 3.5 14.4 H12.5 C13.2 14.4 13.6 13.9 13.6 13.2 V8.2 C13.6 7.5 13.2 7.0 12.5 7.0 H11.2 V5.2 C11.2 3.4 9.8 2.0 8 2.0 Z M6.3 5.2 C6.3 4.2 7.0 3.5 8 3.5 C9.0 3.5 9.7 4.2 9.7 5.2 V7.0 H6.3 Z"/>"##,
     ),
+    // Unlock (pure fill)
     (
         ICON_UNLOCK,
-        r##"<rect x="3.5" y="7.2" width="9" height="6.8" rx="1.5" fill="none" stroke="#bebebe" stroke-width="1.5"/><path d="M5.5 7.2 L5.5 5.0 C5.5 3.4, 6.6 2.2, 8.0 2.2 C9.2 2.2, 10.1 2.9, 10.4 4.0" fill="none" stroke="#bebebe" stroke-width="1.5" stroke-linecap="round"/>"##,
+        r##"<path fill="#bebebe" d="M8 2.0 C6.2 2.0 4.8 3.4 4.8 5.2 V7.0 H3.5 C2.8 7.0 2.4 7.5 2.4 8.2 V13.2 C2.4 13.9 2.8 14.4 3.5 14.4 H12.5 C13.2 14.4 13.6 13.9 13.6 13.2 V8.2 C13.6 7.5 13.2 7.0 12.5 7.0 H6.3 V5.2 C6.3 4.2 7.0 3.5 8 3.5 C8.8 3.5 9.5 4.0 9.7 4.8 L11.2 4.4 C10.8 3.0 9.5 2.0 8 2.0 Z"/>"##,
     ),
-    // Photoshop-style Layer Mask icon (rectangle with inner circle cutout)
+    // Layer Mask (pure fill rect with hole)
     (
         ICON_MASK,
-        r##"<rect x="2.0" y="2.6" width="12.0" height="10.8" rx="1.6" fill="none" stroke="#bebebe" stroke-width="1.5"/><circle cx="8.0" cy="8.0" r="2.8" fill="#bebebe"/>"##,
+        r##"<path fill="#bebebe" fill-rule="evenodd" d="M1.8 2.4 H14.2 V13.6 H1.8 Z M8 5.0 A3.0 3.0 0 1 0 8 11.0 A3.0 3.0 0 1 0 8 5.0 Z"/>"##,
     ),
-    // Adjustment / Lighting half-filled circle
+    // Adjustment / Lighting half-filled circle (pure fill)
     (
         ICON_ADJUSTMENT,
-        r##"<circle cx="8" cy="8" r="6" fill="none" stroke="#bebebe" stroke-width="1.5"/><path d="M8 2 A6 6 0 0 1 8 14 Z" fill="#bebebe"/>"##,
+        r##"<path fill="#bebebe" fill-rule="evenodd" d="M8 1.8 A6.2 6.2 0 1 0 8 14.2 A6.2 6.2 0 1 0 8 1.8 Z M8 3.4 V12.6 A4.6 4.6 0 0 1 8 3.4 Z"/>"##,
     ),
-    // FX badge
+    // Crisp bold 'fx' badge (pure fill)
     (
         ICON_FX,
-        r##"<path d="M3.2 12 L3.2 5.2 C3.2 3.8, 4.1 3.0, 5.5 3.0 L6.4 3.0 M2.2 7.2 L5.8 7.2 M8.4 6.2 L13.4 12.0 M13.4 6.2 L8.4 12.0" fill="none" stroke="#bebebe" stroke-width="1.5" stroke-linecap="round"/>"##,
+        r##"<path fill="#bebebe" d="M5.6 2.8 C4.0 2.8 3.2 3.7 3.2 5.2 V6.4 H1.9 V7.9 H3.2 V13.0 H4.9 V7.9 H6.6 V6.4 H4.9 V5.3 C4.9 4.6 5.2 4.3 5.8 4.3 H6.8 V2.8 Z M7.9 6.2 L10.2 9.4 L7.7 13.0 H9.6 L11.1 10.6 L12.6 13.0 H14.5 L12.0 9.4 L14.3 6.2 H12.4 L11.1 8.3 L9.8 6.2 Z"/>"##,
     ),
-    // Smart Object Click-to-Select (MobileSAM crosshair + sparkle)
+    // Smart Object Click-to-Select (MobileSAM crosshair target + AI sparkle — pure fill)
     (
         ICON_SMART_SELECT,
-        r##"<circle cx="7.2" cy="8.4" r="4.6" fill="none" stroke="#bebebe" stroke-width="1.4" stroke-dasharray="2.4 1.6"/><circle cx="7.2" cy="8.4" r="1.4" fill="#bebebe"/><path d="M12.6 1.4 L13.1 2.9 L14.6 3.4 L13.1 3.9 L12.6 5.4 L12.1 3.9 L10.6 3.4 L12.1 2.9 Z" fill="#bebebe"/>"##,
+        r##"<path fill="#bebebe" fill-rule="evenodd" d="M6.8 3.6 A4.8 4.8 0 1 0 6.8 13.2 A4.8 4.8 0 1 0 6.8 3.6 Z M6.8 5.1 A3.3 3.3 0 1 1 6.8 11.7 A3.3 3.3 0 1 1 6.8 5.1 Z M6.8 6.9 A1.5 1.5 0 1 0 6.8 9.9 A1.5 1.5 0 1 0 6.8 6.9 Z M12.6 1.2 L13.2 2.9 L14.9 3.5 L13.2 4.1 L12.6 5.8 L12.0 4.1 L10.3 3.5 L12.0 2.9 Z"/>"##,
     ),
-    // Magic Eraser (angled eraser + AI sparkle)
+    // Magic Eraser (eraser + AI sparkle — pure fill)
     (
         ICON_MAGIC_ERASER,
-        r##"<path d="M8.8 3.6 L12.4 7.2 L7.6 12.0 L4.4 12.0 L2.4 10.0 L7.6 3.6 Z" fill="none" stroke="#bebebe" stroke-width="1.4" stroke-linejoin="round"/><path d="M5.2 7.0 L9.4 11.2" stroke="#bebebe" stroke-width="1.3"/><path d="M12.6 1.4 L13.1 2.9 L14.6 3.4 L13.1 3.9 L12.6 5.4 L12.1 3.9 L10.6 3.4 L12.1 2.9 Z" fill="#bebebe"/>"##,
+        r##"<path fill="#bebebe" fill-rule="evenodd" d="M8.6 3.5 L12.8 7.7 L8.0 12.5 H4.1 L1.8 10.2 L7.1 3.5 Z M5.4 7.5 L3.4 9.9 L4.8 11.2 H7.4 L8.6 10.0 Z M12.6 1.2 L13.2 2.9 L14.9 3.5 L13.2 4.1 L12.6 5.8 L12.0 4.1 L10.3 3.5 L12.0 2.9 Z M7.6 13.2 H14.2 V14.6 H7.6 Z"/>"##,
     ),
-    // AI Studio Sparkles
+    // AI Studio Sparkles (pure fill)
     (
         ICON_AI_STUDIO,
-        r##"<path d="M7.0 1.6 L8.1 5.4 L11.9 6.5 L8.1 7.6 L7.0 11.4 L5.9 7.6 L2.1 6.5 L5.9 5.4 Z" fill="#bebebe"/><path d="M12.4 9.2 L13.0 11.0 L14.8 11.6 L13.0 12.2 L12.4 14.0 L11.8 12.2 L10.0 11.6 L11.8 11.0 Z" fill="#bebebe"/>"##,
+        r##"<path fill="#bebebe" d="M6.8 1.4 L8.0 5.4 L12.0 6.6 L8.0 7.8 L6.8 11.8 L5.6 7.8 L1.6 6.6 L5.6 5.4 Z M12.4 9.0 L13.0 11.0 L15.0 11.6 L13.0 12.2 L12.4 14.2 L11.8 12.2 L9.8 11.6 L11.8 11.0 Z"/>"##,
     ),
-    // Deselect (dashed box with cross)
+    // Deselect (dashed corners + X — pure fill)
     (
         ICON_DESELECT,
-        r##"<rect x="2.2" y="2.2" width="11.6" height="11.6" rx="1.2" fill="none" stroke="#bebebe" stroke-width="1.3" stroke-dasharray="2.2 1.8"/><path d="M5.5 5.5 L10.5 10.5 M10.5 5.5 L5.5 10.5" stroke="#bebebe" stroke-width="1.6" stroke-linecap="round"/>"##,
+        r##"<path fill="#bebebe" d="M2 2 H5 V3.5 H3.5 V5 H2 Z M11 2 H14 V5 H12.5 V3.5 H11 Z M12.5 11 H14 V14 H11 V12.5 H12.5 Z M2 11 H3.5 V12.5 H5 V14 H2 Z M5.3 6.3 L6.3 5.3 L8.0 7.0 L9.7 5.3 L10.7 6.3 L9.0 8.0 L10.7 9.7 L9.7 10.7 L8.0 9.0 L6.3 10.7 L5.3 9.7 L7.0 8.0 Z"/>"##,
     ),
 ];
 
@@ -238,9 +228,9 @@ pub fn shape_preview_svg(kind: ShapeKind) -> &'static str {
         ShapeKind::Star5 => r##"<polygon points="8,2 9.8,6.2 14.2,6.5 10.8,9.4 11.8,13.8 8,11.4 4.2,13.8 5.2,9.4 1.8,6.5 6.2,6.2" fill="none" stroke="#bebebe" stroke-width="1.3" stroke-linejoin="round"/>"##,
         ShapeKind::Star6 => r##"<polygon points="8,1.8 9.6,5.2 13.4,4.9 11.2,8 13.4,11.1 9.6,10.8 8,14.2 6.4,10.8 2.6,11.1 4.8,8 2.6,4.9 6.4,5.2" fill="none" stroke="#bebebe" stroke-width="1.2" stroke-linejoin="round"/>"##,
         ShapeKind::CalloutRect => r##"<path d="M2.2 3.2 H13.8 V10.6 H7.4 L4.2 13.8 V10.6 H2.2 Z" fill="none" stroke="#bebebe" stroke-width="1.4" stroke-linejoin="round"/>"##,
-        ShapeKind::CalloutOval => r##"<path d="M8 2.4 C11.5 2.4 14 4.6 14 7.2 C14 9.8 11.5 11.6 8 11.6 L4.2 13.8 L5.2 11.1 C3.2 10.3 2 8.9 2 7.2 C2 4.6 4.5 2.4 8 2.4 Z" fill="none" stroke="#bebebe" stroke-width="1.4" stroke-linejoin="round"/>"##,
-        ShapeKind::Heart => r##"<path d="M8 13.6 C3.4 10.6 2.2 7.8 2.2 5.6 C2.2 3.8 3.6 2.6 5.2 2.6 C6.5 2.6 7.4 3.4 8 4.4 C8.6 3.4 9.5 2.6 10.8 2.6 C12.4 2.6 13.8 3.8 13.8 5.6 C13.8 7.8 12.6 10.6 8 13.6 Z" fill="none" stroke="#bebebe" stroke-width="1.4" stroke-linejoin="round"/>"##,
-        ShapeKind::Lightning => r##"<polygon points="9.2,1.8 4.2,8.6 7.8,8.6 6.6,14.2 11.8,7.2 8.2,7.2" fill="none" stroke="#bebebe" stroke-width="1.4" stroke-linejoin="round"/>"##,
-        ShapeKind::Polygon => r##"<polygon points="3.0,4.5 9.2,2.2 13.6,6.8 11.0,13.6 4.2,12.2" fill="none" stroke="#bebebe" stroke-width="1.5" stroke-linejoin="round"/>"##,
+        ShapeKind::CalloutOval => r##"<ellipse cx="8" cy="7.0" rx="5.8" ry="4.2" fill="none" stroke="#bebebe" stroke-width="1.4"/><path d="M6.0 10.8 L3.6 14.0 L8.2 11.2" fill="none" stroke="#bebebe" stroke-width="1.3"/>"##,
+        ShapeKind::Heart => r##"<path d="M8 13.6 C3.4 10.4, 2.0 7.6, 2.0 5.4 C2.0 3.4, 3.6 2.2, 5.4 2.2 C6.7 2.2, 7.6 3.0, 8.0 4.0 C8.4 3.0, 9.3 2.2, 10.6 2.2 C12.4 2.2, 14.0 3.4, 14.0 5.4 C14.0 7.6, 12.6 10.4, 8 13.6 Z" fill="none" stroke="#bebebe" stroke-width="1.4"/>"##,
+        ShapeKind::Lightning => r##"<polygon points="9.2,1.6 3.6,8.4 7.6,8.4 6.6,14.4 12.4,7.4 8.4,7.4" fill="none" stroke="#bebebe" stroke-width="1.4" stroke-linejoin="round"/>"##,
+        ShapeKind::Polygon => r##"<polygon points="3,4 11,2.4 13.6,8.8 9.2,13.6 2.4,11.0" fill="none" stroke="#bebebe" stroke-width="1.4" stroke-linejoin="round"/>"##,
     }
 }

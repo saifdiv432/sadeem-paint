@@ -361,12 +361,13 @@ pub fn compute_ai_foreground_mask_for(
             } else {
                 ((probs[y * sz + x] - pmin) / span).clamp(0.0, 1.0)
             };
-            let crisp = if v < 0.04 {
+            // Tighten faint background halo (< 0.10 -> 0) while preserving smooth anti-aliased hair edges
+            let crisp = if v < 0.10 {
                 0.0
-            } else if v > 0.96 {
+            } else if v > 0.93 {
                 1.0
             } else {
-                ((v - 0.04) / 0.92).clamp(0.0, 1.0)
+                ((v - 0.10) / 0.83).clamp(0.0, 1.0)
             };
             let g = (crisp * 255.0).round().clamp(0.0, 255.0) as u8;
             mask_small.set_pixel(x as u32, y as u32, Rgba::rgb(g, g, g));
@@ -374,6 +375,76 @@ pub fn compute_ai_foreground_mask_for(
     }
 
     Ok(mask_small.scale(src.width, src.height, ResizeFilter::Bilinear))
+}
+
+/// Foreground Color Decontamination (Edge Defringe):
+/// Removes colored background spill (e.g. red/green studio halo) from semi-transparent cutout edge pixels
+/// by sampling clean interior foreground RGB colors (`mask >= 242`) within a 5px neighborhood.
+pub fn defringe_foreground_with_mask(src: &PixelBuffer, mask: &PixelBuffer) -> PixelBuffer {
+    let mut out = src.clone();
+    let w = src.width.min(mask.width) as i32;
+    let h = src.height.min(mask.height) as i32;
+    let radius = 5i32;
+
+    for y in 0..h {
+        for x in 0..w {
+            let m = mask.get_pixel(x as u32, y as u32).r;
+            if m < 6 || m >= 242 {
+                continue;
+            }
+            let mut sum_r = 0.0f32;
+            let mut sum_g = 0.0f32;
+            let mut sum_b = 0.0f32;
+            let mut sum_w = 0.0f32;
+            for dy in -radius..=radius {
+                let ny = y + dy;
+                if ny < 0 || ny >= h {
+                    continue;
+                }
+                for dx in -radius..=radius {
+                    let nx = x + dx;
+                    if nx < 0 || nx >= w {
+                        continue;
+                    }
+                    let d2 = dx * dx + dy * dy;
+                    if d2 == 0 || d2 > radius * radius {
+                        continue;
+                    }
+                    let nm = mask.get_pixel(nx as u32, ny as u32).r;
+                    if nm >= 242 {
+                        let p = src.get_pixel(nx as u32, ny as u32);
+                        if p.a < 200 {
+                            continue;
+                        }
+                        let wt = 1.0 / (d2 as f32);
+                        sum_r += p.r as f32 * wt;
+                        sum_g += p.g as f32 * wt;
+                        sum_b += p.b as f32 * wt;
+                        sum_w += wt;
+                    }
+                }
+            }
+            if sum_w > 0.0 {
+                let orig = src.get_pixel(x as u32, y as u32);
+                let clean_r = sum_r / sum_w;
+                let clean_g = sum_g / sum_w;
+                let clean_b = sum_b / sum_w;
+                // Stronger decontamination on more transparent halo pixels
+                let strength = (1.0 - (m as f32 / 242.0)).clamp(0.25, 0.95);
+                let nr = (orig.r as f32 * (1.0 - strength) + clean_r * strength)
+                    .round()
+                    .clamp(0.0, 255.0) as u8;
+                let ng = (orig.g as f32 * (1.0 - strength) + clean_g * strength)
+                    .round()
+                    .clamp(0.0, 255.0) as u8;
+                let nb = (orig.b as f32 * (1.0 - strength) + clean_b * strength)
+                    .round()
+                    .clamp(0.0, 255.0) as u8;
+                out.set_pixel(x as u32, y as u32, Rgba::new(nr, ng, nb, orig.a));
+            }
+        }
+    }
+    out
 }
 
 /// Backward-compatible helper that auto-selects resolution from filename (`birefnet` -> 1024, else 320).
@@ -394,9 +465,9 @@ pub fn compute_ai_foreground_mask(
     compute_ai_foreground_mask_for(src, kind, model_file)
 }
 
-/// 2. Magic Eraser / Object Removal (`LaMa` Inpainting, 512×512 smart context-crop).
-/// `erase_mask` is a `SelectionMask` (or painted region) where selected pixels are erased and reconstructed
-/// by LaMa while untouched pixels outside the mask remain 100% original resolution!
+/// 2. Magic Eraser / Object Removal (`LaMa` Inpainting, 512×512 aspect-preserving context window).
+/// Pads non-square patches with edge replication, dilates the mask cleanly in 512px space so zero
+/// object-outline remnants leak into LaMa, and feather-blends ONLY inside the erased region.
 pub fn compute_lama_inpaint(
     src: &PixelBuffer,
     erase_mask: &SelectionMask,
@@ -406,8 +477,8 @@ pub fn compute_lama_inpaint(
         return Err("No area selected to erase".to_string());
     };
 
-    // Smart context window around the erased area so high-res photos stay sharp!
-    let pad = (bw.max(bh) as f32 * 0.75).max(96.0) as u32;
+    // Context window around the erased area (preserves crisp original pixels outside mask)
+    let pad = (bw.max(bh) as f32 * 0.85).max(112.0) as u32;
     let cx = bx + bw / 2;
     let cy = by + bh / 2;
     let side = (bw.max(bh) + pad * 2).max(512).min(src.width.max(src.height));
@@ -418,7 +489,6 @@ pub fn compute_lama_inpaint(
 
     let patch = src.crop(x0, y0, crop_w, crop_h);
 
-    // Build binary mask buffer for the crop patch with gentle 3px dilation for clean border coverage
     let mut mask_patch = PixelBuffer::new(crop_w, crop_h, Rgba::BLACK);
     for py in 0..crop_h {
         for px in 0..crop_w {
@@ -427,11 +497,29 @@ pub fn compute_lama_inpaint(
             }
         }
     }
-    let dilated_mask = dilate_mask_buf(&mask_patch, 3);
+
+    // Pad to a square canvas using edge replication so LaMa Fourier convolutions see undistorted aspect ratio!
+    let sq = crop_w.max(crop_h);
+    let off_x = (sq - crop_w) / 2;
+    let off_y = (sq - crop_h) / 2;
+    let mut sq_img = PixelBuffer::new(sq, sq, Rgba::BLACK);
+    let mut sq_msk = PixelBuffer::new(sq, sq, Rgba::BLACK);
+    for y in 0..sq {
+        let sy = y.saturating_sub(off_y).min(crop_h - 1);
+        for x in 0..sq {
+            let sx = x.saturating_sub(off_x).min(crop_w - 1);
+            sq_img.set_pixel(x, y, patch.get_pixel(sx, sy));
+            if x >= off_x && x < off_x + crop_w && y >= off_y && y < off_y + crop_h {
+                sq_msk.set_pixel(x, y, mask_patch.get_pixel(x - off_x, y - off_y));
+            }
+        }
+    }
 
     let sz = 512usize;
-    let patch_512 = patch.scale(sz as u32, sz as u32, ResizeFilter::Bilinear);
-    let mask_512 = dilated_mask.scale(sz as u32, sz as u32, ResizeFilter::Nearest);
+    let patch_512 = sq_img.scale(sz as u32, sz as u32, ResizeFilter::Bilinear);
+    // Dilate in 512px model space by 7px so thin object edges/shadows are completely covered!
+    let raw_mask_512 = sq_msk.scale(sz as u32, sz as u32, ResizeFilter::Nearest);
+    let mask_512 = dilate_mask_buf(&raw_mask_512, 7);
 
     let plane = sz * sz;
     let mut img_in = vec![0.0f32; 3 * plane];
@@ -467,9 +555,9 @@ pub fn compute_lama_inpaint(
         return Err("Unexpected LaMa output tensor size".to_string());
     }
 
-    // Auto-detect whether LaMa output is [0..1] or [0..255]
+    // Check global max across the ENTIRE output tensor (never just top rows!)
     let mut max_o = 0.0f32;
-    for &v in out_raw.iter().take(4096) {
+    for &v in out_raw.iter().step_by(31) {
         if v.is_finite() {
             max_o = max_o.max(v);
         }
@@ -487,10 +575,11 @@ pub fn compute_lama_inpaint(
         }
     }
 
-    let restored_patch = out_512.scale(crop_w, crop_h, ResizeFilter::Bilinear);
-    // Soft feathered edge blend so restored region merges invisibly with original pixels
-    let mut soft_mask = dilated_mask;
-    gaussian_blur(&mut soft_mask, 3, None);
+    let restored_sq = out_512.scale(sq, sq, ResizeFilter::Bilinear);
+    let restored_patch = restored_sq.crop(off_x, off_y, crop_w, crop_h);
+    let dilated_sq = mask_512.scale(sq, sq, ResizeFilter::Bilinear);
+    let mut soft_mask = dilated_sq.crop(off_x, off_y, crop_w, crop_h);
+    gaussian_blur(&mut soft_mask, 4, None);
 
     let mut result = src.clone();
     for py in 0..crop_h {
@@ -756,16 +845,16 @@ pub fn compute_sam_embeddings(
     src: &PixelBuffer,
     encoder_model: &Path,
 ) -> Result<SamImageEmbeddings, String> {
-    // Acly/MobileSAM encoder takes [H, W, 3] float32 RGB in 0..255 and handles internal 1024 resize + norm.
-    // Cap longest side at 1024 so huge 4K photos encode rapidly with identical SAM spatial resolution.
-    let max_dim = src.width.max(src.height);
-    let (ew, eh, work_buf) = if max_dim > 1024 {
-        let scale = 1024.0 / max_dim as f32;
-        let nw = ((src.width as f32 * scale).round() as u32).max(1);
-        let nh = ((src.height as f32 * scale).round() as u32).max(1);
-        (nw, nh, src.scale(nw, nh, ResizeFilter::Bilinear))
+    // CRITICAL: Acly/MobileSAM encoder pads [H, W, 3] into the top-left of 1024×1024 WITHOUT scaling!
+    // Therefore we MUST ALWAYS scale `src` so its longest side equals EXACTLY 1024 pixels!
+    let max_dim = src.width.max(src.height).max(1);
+    let scale = 1024.0 / max_dim as f32;
+    let ew = ((src.width as f32 * scale).round() as u32).clamp(1, 1024);
+    let eh = ((src.height as f32 * scale).round() as u32).clamp(1, 1024);
+    let work_buf = if ew == src.width && eh == src.height {
+        src.clone()
     } else {
-        (src.width, src.height, src.clone())
+        src.scale(ew, eh, ResizeFilter::Bilinear)
     };
 
     let mut hwc = vec![0.0f32; (ew as usize) * (eh as usize) * 3];

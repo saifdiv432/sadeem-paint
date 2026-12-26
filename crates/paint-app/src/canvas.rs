@@ -6,7 +6,7 @@
 //! - Aspect-locked interactive Crop + Enter support
 //! - Zero-glitch resize auto-centering on maximize/unmaximize
 
-use crate::state::{ActiveTextOverlay, AppState, CanvasResizeHandle, CropAspect, Tool};
+use crate::state::{ActiveTextOverlay, AppState, CanvasResizeHandle, CropAspect, ShapeHandle, Tool};
 use crate::text_render::render_text_to_buffer;
 use cairo::{Context, Filter, Format, ImageSurface};
 use gtk4::gdk;
@@ -44,6 +44,64 @@ pub fn canvas_origin(state: &AppState, view_w: f64, view_h: f64) -> (f64, f64) {
 pub fn view_to_doc(state: &AppState, view_w: f64, view_h: f64, vx: f64, vy: f64) -> (f32, f32) {
     let (ox, oy) = canvas_origin(state, view_w, view_h);
     (((vx - ox) / state.zoom) as f32, ((vy - oy) / state.zoom) as f32)
+}
+
+fn hit_shape_handle(
+    state: &AppState,
+    view_w: f64,
+    view_h: f64,
+    vx: f64,
+    vy: f64,
+) -> Option<ShapeHandle> {
+    let sh = state.doc.live_shape.as_ref()?;
+    if sh.kind == ShapeKind::Polygon {
+        return None;
+    }
+    let (ox, oy) = canvas_origin(state, view_w, view_h);
+    let (lx, ty, rx, by) = sh.bounds();
+    let z = state.zoom;
+    let sx0 = ox + lx as f64 * z;
+    let sy0 = oy + ty as f64 * z;
+    let sx1 = ox + rx as f64 * z;
+    let sy1 = oy + by as f64 * z;
+    let mx = (sx0 + sx1) * 0.5;
+    let my = (sy0 + sy1) * 0.5;
+    let tol = 9.0;
+    let pts = [
+        (ShapeHandle::TopLeft, sx0, sy0),
+        (ShapeHandle::Top, mx, sy0),
+        (ShapeHandle::TopRight, sx1, sy0),
+        (ShapeHandle::Right, sx1, my),
+        (ShapeHandle::BottomRight, sx1, sy1),
+        (ShapeHandle::Bottom, mx, sy1),
+        (ShapeHandle::BottomLeft, sx0, sy1),
+        (ShapeHandle::Left, sx0, my),
+    ];
+    for (h, hx, hy) in pts {
+        if (vx - hx).abs() <= tol && (vy - hy).abs() <= tol {
+            return Some(h);
+        }
+    }
+    None
+}
+
+fn hit_text_scale_handle(
+    state: &AppState,
+    view_w: f64,
+    view_h: f64,
+    vx: f64,
+    vy: f64,
+) -> bool {
+    let Some(ref ov) = state.active_text else {
+        return false;
+    };
+    let (ox, oy) = canvas_origin(state, view_w, view_h);
+    let (bw, bh) = render_text_to_buffer(&ov.spec)
+        .map(|b| (b.width as f64, b.height as f64))
+        .unwrap_or((130.0, ov.spec.font_size * 1.35));
+    let hx = ox + (ov.x as f64 + bw) * state.zoom;
+    let hy = oy + (ov.y as f64 + bh) * state.zoom;
+    (vx - hx).abs() <= 10.0 && (vy - hy).abs() <= 10.0
 }
 
 fn hit_resize_handle(
@@ -173,6 +231,15 @@ pub fn build_canvas_widget(state: Rc<RefCell<AppState>>, cbs: Rc<CanvasCallbacks
             st.cursor_doc_pos = Some((dx.floor() as i32, dy.floor() as i32));
             let cursor_name = if st.space_panning || st.is_panning {
                 "grab"
+            } else if let Some(sh) = hit_shape_handle(&st, vw, vh, vx, vy) {
+                match sh {
+                    ShapeHandle::TopLeft | ShapeHandle::BottomRight => "nwse-resize",
+                    ShapeHandle::TopRight | ShapeHandle::BottomLeft => "nesw-resize",
+                    ShapeHandle::Top | ShapeHandle::Bottom => "ns-resize",
+                    ShapeHandle::Left | ShapeHandle::Right => "ew-resize",
+                }
+            } else if hit_text_scale_handle(&st, vw, vh, vx, vy) {
+                "nwse-resize"
             } else if let Some(h) = hit_resize_handle(&st, vw, vh, vx, vy) {
                 match h {
                     CanvasResizeHandle::Right => "ew-resize",
@@ -188,7 +255,14 @@ pub fn build_canvas_widget(state: Rc<RefCell<AppState>>, cbs: Rc<CanvasCallbacks
                 }
             };
             area_c.set_cursor_from_name(Some(cursor_name));
+            let need_cursor_ring = matches!(
+                st.tool,
+                Tool::Brush | Tool::Eraser | Tool::MagicEraser | Tool::BlurBrush
+            );
             drop(st);
+            if need_cursor_ring {
+                area_c.queue_draw();
+            }
             sync();
         });
         area.add_controller(motion);
@@ -502,6 +576,12 @@ pub fn build_canvas_widget(state: Rc<RefCell<AppState>>, cbs: Rc<CanvasCallbacks
                     st.invalidate_selection();
                 }
                 Tool::Shape => {
+                    if let Some(h) = hit_shape_handle(&st, vw, vh, sx, sy) {
+                        st.resizing_shape_handle = Some(h);
+                        drop(st);
+                        area_b.queue_draw();
+                        return;
+                    }
                     let inside_shape = st.doc.live_shape.as_ref().map_or(false, |sh| {
                         let (lx, ty, rx, by) = sh.bounds();
                         dx >= lx - 8.0 && dx <= rx + 8.0 && dy >= ty - 8.0 && dy <= by + 8.0
@@ -559,6 +639,14 @@ pub fn build_canvas_widget(state: Rc<RefCell<AppState>>, cbs: Rc<CanvasCallbacks
                     }
                 }
                 Tool::Text => {
+                    if hit_text_scale_handle(&st, vw, vh, sx, sy) {
+                        if let Some(ref ov) = st.active_text {
+                            st.scaling_text_start = Some((dy, ov.spec.font_size));
+                        }
+                        drop(st);
+                        area_b.queue_draw();
+                        return;
+                    }
                     // Check if dragging existing live text to reposition it
                     let hit_existing = st.active_text.as_ref().map_or(false, |ov| {
                         let (bw, bh) = render_text_to_buffer(&ov.spec)
@@ -711,7 +799,13 @@ pub fn build_canvas_widget(state: Rc<RefCell<AppState>>, cbs: Rc<CanvasCallbacks
                     st.lasso_points.push((dx, dy));
                 }
                 Tool::Text => {
-                    if let Some((ox_t, oy_t)) = st.moving_text_offset {
+                    if let Some((start_y, orig_fs)) = st.scaling_text_start {
+                        let new_fs = (orig_fs + (dy - start_y) as f64 * 0.65).clamp(8.0, 260.0);
+                        st.text_spec.font_size = new_fs;
+                        if let Some(ref mut ov) = st.active_text {
+                            ov.spec.font_size = new_fs;
+                        }
+                    } else if let Some((ox_t, oy_t)) = st.moving_text_offset {
                         if let Some(ref mut ov) = st.active_text {
                             ov.x = dx - ox_t;
                             ov.y = dy - oy_t;
@@ -719,7 +813,32 @@ pub fn build_canvas_widget(state: Rc<RefCell<AppState>>, cbs: Rc<CanvasCallbacks
                     }
                 }
                 Tool::Shape => {
-                    if let Some((lx, ly)) = st.moving_shape_last {
+                    if let Some(handle) = st.resizing_shape_handle {
+                        if let Some(ref mut sh) = st.doc.live_shape {
+                            let (mut lx, mut ty, mut rx, mut by) = sh.bounds();
+                            match handle {
+                                ShapeHandle::TopLeft => { lx = dx; ty = dy; }
+                                ShapeHandle::Top => { ty = dy; }
+                                ShapeHandle::TopRight => { rx = dx; ty = dy; }
+                                ShapeHandle::Right => { rx = dx; }
+                                ShapeHandle::BottomRight => { rx = dx; by = dy; }
+                                ShapeHandle::Bottom => { by = dy; }
+                                ShapeHandle::BottomLeft => { lx = dx; by = dy; }
+                                ShapeHandle::Left => { lx = dx; }
+                            }
+                            sh.x0 = lx;
+                            sh.y0 = ty;
+                            sh.x1 = rx;
+                            sh.y1 = by;
+                            if sh.kind == ShapeKind::Curve {
+                                let mx = (sh.x0 + sh.x1) * 0.5;
+                                let my = (sh.y0 + sh.y1) * 0.5;
+                                sh.ctrl_x = Some(mx - (sh.y1 - sh.y0) * 0.30);
+                                sh.ctrl_y = Some(my + (sh.x1 - sh.x0) * 0.30);
+                            }
+                            st.invalidate();
+                        }
+                    } else if let Some((lx, ly)) = st.moving_shape_last {
                         let ddx = dx - lx;
                         let ddy = dy - ly;
                         if let Some(ref mut sh) = st.doc.live_shape {
@@ -869,9 +988,11 @@ pub fn build_canvas_widget(state: Rc<RefCell<AppState>>, cbs: Rc<CanvasCallbacks
                 }
                 Tool::Shape => {
                     st.moving_shape_last = None;
+                    st.resizing_shape_handle = None;
                 }
                 Tool::Text => {
                     st.moving_text_offset = None;
+                    st.scaling_text_start = None;
                 }
                 _ => {}
             }
@@ -931,6 +1052,15 @@ fn draw_viewport(cr: &Context, st: &mut AppState, vw: f64, vh: f64) {
                 let _ = cr.restore();
             }
             draw_accent_dashed_box(cr, tx, ty, buf.width as f64 * st.zoom, buf.height as f64 * st.zoom);
+            // Draggable bottom-right font-size handle!
+            let hx = tx + buf.width as f64 * st.zoom;
+            let hy = ty + buf.height as f64 * st.zoom;
+            cr.set_source_rgba(1.0, 1.0, 1.0, 0.96);
+            cr.rectangle(hx - 4.5, hy - 4.5, 9.0, 9.0);
+            let _ = cr.fill_preserve();
+            cr.set_source_rgba(0.48, 0.11, 0.20, 0.98);
+            cr.set_line_width(1.4);
+            let _ = cr.stroke();
         } else {
             // Visible insertion cursor box even before first character is typed!
             let h = (ov.spec.font_size * 1.35 * st.zoom).max(24.0);
@@ -1052,13 +1182,29 @@ fn draw_viewport(cr: &Context, st: &mut AppState, vw: f64, vh: f64) {
     }
     if let Some(ref sh) = st.doc.live_shape {
         let (lx, ty, rx, by) = sh.bounds();
-        draw_marching_box(
-            cr,
-            ox + lx as f64 * zoom,
-            oy + ty as f64 * zoom,
-            (rx - lx).max(1.0) as f64 * zoom,
-            (by - ty).max(1.0) as f64 * zoom,
-        );
+        let sx0 = ox + lx as f64 * zoom;
+        let sy0 = oy + ty as f64 * zoom;
+        let sw = (rx - lx).max(1.0) as f64 * zoom;
+        let sh_h = (by - ty).max(1.0) as f64 * zoom;
+        draw_marching_box(cr, sx0, sy0, sw, sh_h);
+        // 8 crisp Photoshop-style corner & edge resize handles on Live Shapes!
+        if sh.kind != ShapeKind::Polygon {
+            let sx1 = sx0 + sw;
+            let sy1 = sy0 + sh_h;
+            let mx = (sx0 + sx1) * 0.5;
+            let my = (sy0 + sy1) * 0.5;
+            for (hx, hy) in [
+                (sx0, sy0), (mx, sy0), (sx1, sy0), (sx1, my),
+                (sx1, sy1), (mx, sy1), (sx0, sy1), (sx0, my),
+            ] {
+                cr.set_source_rgba(1.0, 1.0, 1.0, 0.98);
+                cr.rectangle(hx - 4.0, hy - 4.0, 8.0, 8.0);
+                let _ = cr.fill_preserve();
+                cr.set_source_rgba(0.48, 0.11, 0.20, 0.96);
+                cr.set_line_width(1.3);
+                let _ = cr.stroke();
+            }
+        }
     }
     if st.tool == Tool::SelectRect && st.moving_floating_offset.is_none() {
         if let (Some((x0, y0)), Some((x1, y1))) = (st.drag_start_doc, st.drag_curr_doc) {
@@ -1134,6 +1280,30 @@ fn draw_viewport(cr: &Context, st: &mut AppState, vw: f64, vh: f64) {
             let _ = cr.fill_preserve();
             cr.set_source_rgba(1.0, 1.0, 1.0, 0.96);
             cr.set_line_width(1.8);
+            let _ = cr.stroke();
+        }
+    }
+
+    // 7.6 Live Circular Brush Cursor Ring for Brush / Eraser / Magic Eraser / Blur Brush!
+    if matches!(
+        st.tool,
+        Tool::Brush | Tool::Eraser | Tool::MagicEraser | Tool::BlurBrush
+    ) {
+        if let Some((cx, cy)) = st.cursor_doc_pos {
+            let vx = ox + (cx as f64 + 0.5) * zoom;
+            let vy = oy + (cy as f64 + 0.5) * zoom;
+            let r = (st.brush_size as f64 * 0.5 * zoom).max(2.5);
+            cr.set_line_width(1.5);
+            cr.set_source_rgba(1.0, 1.0, 1.0, 0.85);
+            cr.arc(vx, vy, r, 0.0, std::f64::consts::TAU);
+            let _ = cr.stroke();
+            cr.set_line_width(1.0);
+            if st.tool == Tool::MagicEraser {
+                cr.set_source_rgba(0.65, 0.14, 0.27, 0.95);
+            } else {
+                cr.set_source_rgba(0.10, 0.12, 0.16, 0.85);
+            }
+            cr.arc(vx, vy, r, 0.0, std::f64::consts::TAU);
             let _ = cr.stroke();
         }
     }

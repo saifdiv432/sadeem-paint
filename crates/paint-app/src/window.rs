@@ -3,8 +3,8 @@
 use crate::canvas::{build_canvas_widget, CanvasCallbacks};
 use crate::dialogs::{
     run_ai_magic_erase, run_ai_smart_select_click, show_adjustment_dialog, show_ai_bg_dialog,
-    show_ai_bokeh_dialog, show_ai_upscale_dialog, show_layer_fx_dialog,
-    show_original_protected_dialog, show_resize_skew_dialog,
+    show_ai_bokeh_dialog, show_ai_upscale_dialog, show_export_dialog, show_layer_fx_dialog,
+    show_original_protected_dialog, show_resize_skew_dialog, show_transform_layer_dialog,
 };
 use crate::i18n::{is_rtl, tr, StrKey};
 use crate::icons::{
@@ -22,8 +22,9 @@ use gtk4::prelude::*;
 use gtk4::{
     Align, Box as GtkBox, Button, CheckButton, ColorDialog, ColorDialogButton, DrawingArea,
     DropDown, DropTarget, Entry, EventControllerKey, FileDialog, FileFilter, FlowBox, Grid, Image,
-    Label, MenuButton, Orientation, PolicyType, Popover, Scale, ScrolledWindow, SelectionMode,
-    Separator, SpinButton, StringList, ToggleButton, Widget,
+    Label, MenuButton, Orientation, Overlay, PolicyType, Popover, PropagationPhase, Scale,
+    ScrolledWindow, SelectionMode, Separator, SpinButton, Spinner, StringList, ToggleButton,
+    Widget,
 };
 use libadwaita as adw;
 use libadwaita::prelude::*;
@@ -217,49 +218,63 @@ pub fn build_main_window(
     header.pack_start(&btn_undo);
     header.pack_start(&btn_redo);
 
-    let btn_save = Button::with_label(tr(StrKey::Save));
-    btn_save.add_css_class("sadeem-primary-btn");
+    let btn_save = Button::from_icon_name("document-save-symbolic");
+    btn_save.set_tooltip_text(Some(tr(StrKey::SaveProject)));
+    let btn_export = Button::with_label(tr(StrKey::Export));
+    btn_export.set_tooltip_text(Some(tr(StrKey::ExportImage)));
+    btn_export.add_css_class("sadeem-primary-btn");
 
     let btn_layers_toggle = ToggleButton::new();
     btn_layers_toggle.set_icon_name("sidebar-show-right-symbolic");
     btn_layers_toggle.set_tooltip_text(Some(tr(StrKey::Layers)));
     btn_layers_toggle.set_active(true);
 
-    // Primary Menu
+    // Clean, De-Cluttered Photoshop/Photopea Submenu Architecture!
     let menu = gio::Menu::new();
-    let sec_file = gio::Menu::new();
-    sec_file.append(Some(tr(StrKey::SaveAs)), Some("win.save-as"));
-    sec_file.append(Some(tr(StrKey::ImportLayer)), Some("win.import-layer"));
-    menu.append_section(None, &sec_file);
 
-    let sec_edit = gio::Menu::new();
-    sec_edit.append(Some(tr(StrKey::SelectAll)), Some("win.select-all"));
-    sec_edit.append(Some(tr(StrKey::Deselect)), Some("win.deselect"));
-    sec_edit.append(Some(tr(StrKey::InvertSelection)), Some("win.invert-sel"));
-    sec_edit.append(Some(tr(StrKey::ResizeAndSkew)), Some("win.resize-skew"));
-    sec_edit.append(Some(tr(StrKey::Rotate180)), Some("win.rotate-180"));
-    menu.append_section(None, &sec_edit);
+    let sub_file = gio::Menu::new();
+    sub_file.append(Some(tr(StrKey::NewTab)), Some("win.new-tab"));
+    sub_file.append(Some(tr(StrKey::Open)), Some("win.open-file"));
+    sub_file.append(Some(tr(StrKey::ImportLayer)), Some("win.import-layer"));
+    sub_file.append(Some(tr(StrKey::SaveProject)), Some("win.save-project"));
+    sub_file.append(Some(tr(StrKey::ExportImage)), Some("win.export-image"));
+    menu.append_submenu(Some(tr(StrKey::MenuFile)), &sub_file);
 
-    let sec_fx = gio::Menu::new();
-    sec_fx.append(Some(tr(StrKey::AddAdjustmentLayer)), Some("win.add-adj-layer"));
-    sec_fx.append(Some(tr(StrKey::LayerEffects)), Some("win.layer-fx"));
-    sec_fx.append(Some(tr(StrKey::RemoveBackground)), Some("win.remove-bg"));
-    sec_fx.append(Some(tr(StrKey::ToolMagicEraser)), Some("win.ai-magic-erase"));
-    sec_fx.append(Some(tr(StrKey::AiUpscaleTitle)), Some("win.ai-upscale"));
-    sec_fx.append(Some(tr(StrKey::AiBokehTitle)), Some("win.ai-bokeh"));
-    sec_fx.append(Some(tr(StrKey::ToolSmartSelect)), Some("win.ai-smart-select"));
-    sec_fx.append(Some(tr(StrKey::GaussianBlur)), Some("win.fx-blur"));
-    sec_fx.append(Some(tr(StrKey::Sharpen)), Some("win.fx-sharpen"));
-    sec_fx.append(Some(tr(StrKey::InvertColors)), Some("win.fx-invert"));
-    sec_fx.append(Some(tr(StrKey::Grayscale)), Some("win.fx-gray"));
-    sec_fx.append(Some(tr(StrKey::Sepia)), Some("win.fx-sepia"));
-    menu.append_section(Some(tr(StrKey::Filters)), &sec_fx);
+    let sub_edit = gio::Menu::new();
+    sub_edit.append(Some(tr(StrKey::Undo)), Some("win.undo"));
+    sub_edit.append(Some(tr(StrKey::Redo)), Some("win.redo"));
+    sub_edit.append(Some(tr(StrKey::SelectAll)), Some("win.select-all"));
+    sub_edit.append(Some(tr(StrKey::Deselect)), Some("win.deselect"));
+    sub_edit.append(Some(tr(StrKey::InvertSelection)), Some("win.invert-sel"));
+    menu.append_submenu(Some(tr(StrKey::MenuEdit)), &sub_edit);
 
-    let sec_view = gio::Menu::new();
-    sec_view.append(Some(tr(StrKey::ShowRulers)), Some("win.toggle-rulers"));
-    sec_view.append(Some(tr(StrKey::ShowGrid)), Some("win.toggle-grid"));
-    sec_view.append(Some(tr(StrKey::FitWindow)), Some("win.fit-window"));
-    menu.append_section(Some(tr(StrKey::View)), &sec_view);
+    let sub_image = gio::Menu::new();
+    sub_image.append(Some(tr(StrKey::ResizeAndSkew)), Some("win.resize-skew"));
+    sub_image.append(Some(tr(StrKey::TransformLayer)), Some("win.transform-layer"));
+    sub_image.append(Some(tr(StrKey::Rotate180)), Some("win.rotate-180"));
+    menu.append_submenu(Some(tr(StrKey::MenuImage)), &sub_image);
+
+    let sub_layer = gio::Menu::new();
+    sub_layer.append(Some(tr(StrKey::AddLayer)), Some("win.new-layer"));
+    sub_layer.append(Some(tr(StrKey::DuplicateLayer)), Some("win.dup-layer"));
+    sub_layer.append(Some(tr(StrKey::AddAdjustmentLayer)), Some("win.add-adj-layer"));
+    sub_layer.append(Some(tr(StrKey::LayerEffects)), Some("win.layer-fx"));
+    sub_layer.append(Some(tr(StrKey::MergeDown)), Some("win.merge-down"));
+    menu.append_submenu(Some(tr(StrKey::MenuLayer)), &sub_layer);
+
+    let sub_filters = gio::Menu::new();
+    sub_filters.append(Some(tr(StrKey::GaussianBlur)), Some("win.fx-blur"));
+    sub_filters.append(Some(tr(StrKey::Sharpen)), Some("win.fx-sharpen"));
+    sub_filters.append(Some(tr(StrKey::InvertColors)), Some("win.fx-invert"));
+    sub_filters.append(Some(tr(StrKey::Grayscale)), Some("win.fx-gray"));
+    sub_filters.append(Some(tr(StrKey::Sepia)), Some("win.fx-sepia"));
+    menu.append_submenu(Some(tr(StrKey::MenuFilters)), &sub_filters);
+
+    let sub_view = gio::Menu::new();
+    sub_view.append(Some(tr(StrKey::ShowRulers)), Some("win.toggle-rulers"));
+    sub_view.append(Some(tr(StrKey::ShowGrid)), Some("win.toggle-grid"));
+    sub_view.append(Some(tr(StrKey::FitWindow)), Some("win.fit-window"));
+    menu.append_submenu(Some(tr(StrKey::View)), &sub_view);
 
     let sec_about = gio::Menu::new();
     sec_about.append(Some(tr(StrKey::About)), Some("win.about"));
@@ -273,13 +288,15 @@ pub fn build_main_window(
     header.pack_end(&menu_btn);
     header.pack_end(&btn_layers_toggle);
     header.pack_end(&btn_save);
+    header.pack_end(&btn_export);
     root_box.append(&header);
 
-    // ---- Multi-Tab Bar (`AdwTabView` + `AdwTabBar`) ----
+    // ---- Natural Multi-Tab Bar (auto-hides with 1 doc; compact non-stretched tabs with 2+ docs!) ----
     let tab_view = adw::TabView::new();
     let tab_bar = adw::TabBar::new();
     tab_bar.set_view(Some(&tab_view));
-    tab_bar.set_autohide(false);
+    tab_bar.set_autohide(true);
+    tab_bar.set_expand_tabs(false);
     root_box.append(&tab_bar);
 
     // ---- Responsive Scrollable Contextual Property Bar (never forces wide min window!) ----
@@ -419,7 +436,9 @@ pub fn build_main_window(
     text_box.append(&chk_text_bg);
     text_box.append(&btn_place_text);
 
-    // 9. AI Magic Eraser & Smart Select contextual controls
+    // 9. Move Tool Transform + AI Magic Eraser & Smart Select contextual controls
+    let btn_transform_layer = Button::with_label(tr(StrKey::TransformLayer));
+    btn_transform_layer.add_css_class("sadeem-pill-btn");
     let btn_ai_erase_apply = Button::with_label(tr(StrKey::AiMagicEraseApply));
     btn_ai_erase_apply.add_css_class("sadeem-primary-btn");
     let btn_ai_erase_clear = Button::with_label(tr(StrKey::AiMagicEraseClear));
@@ -476,6 +495,7 @@ pub fn build_main_window(
         crop_aspect_dd.upcast_ref(),
         btn_apply_crop.upcast_ref(),
         btn_reset_step.upcast_ref(),
+        btn_transform_layer.upcast_ref(),
         btn_ai_erase_apply.upcast_ref(),
         btn_ai_erase_clear.upcast_ref(),
         lbl_ai_hint.upcast_ref(),
@@ -744,14 +764,46 @@ pub fn build_main_window(
     layers_panel.append(&Separator::new(Orientation::Horizontal));
     layers_panel.append(&layers_foot);
 
+    // Prominent Calm AI Processing Spinner Overlay (stays visible the entire duration of AI inference!)
+    let canvas_overlay = Overlay::new();
+    canvas_overlay.set_child(Some(&tab_view));
+    let ai_busy_pill = GtkBox::new(Orientation::Horizontal, 10);
+    ai_busy_pill.add_css_class("sadeem-ai-overlay-pill");
+    ai_busy_pill.set_halign(Align::Center);
+    ai_busy_pill.set_valign(Align::Start);
+    ai_busy_pill.set_margin_top(18);
+    ai_busy_pill.set_visible(false);
+    let ai_spinner = Spinner::new();
+    ai_spinner.set_size_request(20, 20);
+    let ai_busy_lbl = Label::new(Some(tr(StrKey::AiProcessing)));
+    ai_busy_pill.append(&ai_spinner);
+    ai_busy_pill.append(&ai_busy_lbl);
+    canvas_overlay.add_overlay(&ai_busy_pill);
+
+    let set_ai_busy: Rc<dyn Fn(Option<&str>)> = {
+        let pill = ai_busy_pill.clone();
+        let spin = ai_spinner.clone();
+        let lbl = ai_busy_lbl.clone();
+        Rc::new(move |msg| {
+            if let Some(text) = msg {
+                lbl.set_text(text);
+                spin.start();
+                pill.set_visible(true);
+            } else {
+                spin.stop();
+                pill.set_visible(false);
+            }
+        })
+    };
+
     let split_view = adw::OverlaySplitView::new();
     split_view.set_hexpand(true);
     split_view.set_vexpand(true);
     split_view.set_sidebar_position(gtk4::PackType::End);
-    split_view.set_min_sidebar_width(232.0);
-    split_view.set_max_sidebar_width(268.0);
+    split_view.set_min_sidebar_width(258.0);
+    split_view.set_max_sidebar_width(305.0);
     split_view.set_show_sidebar(true);
-    split_view.set_content(Some(&tab_view));
+    split_view.set_content(Some(&canvas_overlay));
     split_view.set_sidebar(Some(&layers_panel));
 
     workspace.append(&tool_rail);
@@ -852,6 +904,7 @@ pub fn build_main_window(
         let crop_dd_c = crop_aspect_dd.clone();
         let btn_crop_c = btn_apply_crop.clone();
         let btn_rs_c = btn_reset_step.clone();
+        let btn_tr_c = btn_transform_layer.clone();
         let btn_me_apply_c = btn_ai_erase_apply.clone();
         let btn_me_clear_c = btn_ai_erase_clear.clone();
         let lbl_ai_hint_c = lbl_ai_hint.clone();
@@ -946,6 +999,7 @@ pub fn build_main_window(
             crop_dd_c.set_visible(t == Tool::Crop);
             btn_crop_c.set_visible(t == Tool::Crop && st.crop_rect.is_some());
             btn_rs_c.set_visible(t == Tool::StepStamp);
+            btn_tr_c.set_visible(t == Tool::Move);
             let has_magic_mask = st.magic_erase_mask.as_ref().and_then(|m| m.bounds()).is_some();
             btn_me_apply_c.set_visible(t == Tool::MagicEraser && has_magic_mask);
             btn_me_clear_c.set_visible(t == Tool::MagicEraser && has_magic_mask);
@@ -1142,6 +1196,7 @@ pub fn build_main_window(
         let win_c = window.clone();
         let to_c = toast_overlay.clone();
         let sy_c = call_sync.clone();
+        let busy_c = set_ai_busy.clone();
         let te_c = text_entry.clone();
         Rc::new(move |doc: Document| {
             let mut st_init = AppState::new(tr(StrKey::BackgroundLayer));
@@ -1175,6 +1230,7 @@ pub fn build_main_window(
                     let s = st_rc.clone();
                     let cs = canvas_slot.clone();
                     let sy = sy_c.clone();
+                    let bz = busy_c.clone();
                     Rc::new(move |px, py, is_fg, append| {
                         if let Some(cv) = cs.borrow().clone() {
                             run_ai_smart_select_click(
@@ -1182,6 +1238,7 @@ pub fn build_main_window(
                                 s.clone(),
                                 cv,
                                 sy.clone(),
+                                bz.clone(),
                                 px,
                                 py,
                                 is_fg,
@@ -2074,9 +2131,10 @@ pub fn build_main_window(
         let win_c = window.clone();
         let to_c = toast_overlay.clone();
         let sy_c = call_sync.clone();
+        let bz_c = set_ai_busy.clone();
         Rc::new(move || {
             if let Some((st_rc, cv, _)) = get_t() {
-                show_ai_bg_dialog(&win_c, &to_c, st_rc, cv, sy_c.clone());
+                show_ai_bg_dialog(&win_c, &to_c, st_rc, cv, sy_c.clone(), bz_c.clone());
             }
         })
     };
@@ -2084,14 +2142,29 @@ pub fn build_main_window(
         let f = open_ai_bg.clone();
         btn_rm_bg.connect_clicked(move |_| f());
     }
+    let open_transform_layer = {
+        let get_t = active_tab.clone();
+        let win_c = window.clone();
+        let sy_c = call_sync.clone();
+        Rc::new(move || {
+            if let Some((st_rc, cv, _)) = get_t() {
+                show_transform_layer_dialog(&win_c, st_rc, cv, sy_c.clone());
+            }
+        })
+    };
+    {
+        let f = open_transform_layer.clone();
+        btn_transform_layer.connect_clicked(move |_| f());
+    }
     let do_ai_magic_erase = {
         let get_t = active_tab.clone();
         let win_c = window.clone();
         let to_c = toast_overlay.clone();
         let sy_c = call_sync.clone();
+        let bz_c = set_ai_busy.clone();
         Rc::new(move || {
             if let Some((st_rc, cv, _)) = get_t() {
-                run_ai_magic_erase(&win_c, &to_c, st_rc, cv, sy_c.clone());
+                run_ai_magic_erase(&win_c, &to_c, st_rc, cv, sy_c.clone(), bz_c.clone());
             }
         })
     };
@@ -2175,7 +2248,7 @@ pub fn build_main_window(
         btn_zoom_fit.connect_clicked(move |_| f());
     }
 
-    // ---- File Dialogs (Open in NEW TAB + Direct Insert as Layer + Save/Save As) ----
+    // ---- File Dialogs: Save Editable Project (.ora via Ctrl+S) & Pro Export Dialog (Ctrl+Shift+E) ----
     let show_save_as = {
         let win_c = window.clone();
         let get_t = active_tab.clone();
@@ -2185,19 +2258,26 @@ pub fn build_main_window(
             let Some((st_rc, cv, _)) = get_t() else {
                 return;
             };
+            let stem = st_rc
+                .borrow()
+                .doc
+                .file_path
+                .as_ref()
+                .and_then(|p| p.file_stem())
+                .and_then(|s| s.to_str())
+                .unwrap_or("sadeem-project")
+                .to_string();
             let dlg = FileDialog::builder()
-                .title(tr(StrKey::SaveAs))
-                .initial_name("artwork.png")
+                .title(tr(StrKey::SaveProject))
+                .initial_name(&format!("{stem}.ora"))
                 .build();
             let filters = gio::ListStore::new::<FileFilter>();
             for (name, pat) in [
+                (tr(StrKey::EditableProjectOra), "*.ora"),
                 ("PNG (*.png)", "*.png"),
-                ("OpenRaster Layers (*.ora)", "*.ora"),
                 ("JPEG (*.jpg)", "*.jpg"),
                 ("WebP (*.webp)", "*.webp"),
-                ("BMP (*.bmp)", "*.bmp"),
                 ("TIFF (*.tiff)", "*.tiff"),
-                ("ICO (*.ico)", "*.ico"),
             ] {
                 let f = FileFilter::new();
                 f.set_name(Some(name));
@@ -2210,7 +2290,10 @@ pub fn build_main_window(
             let to_cb = to_c.clone();
             dlg.save(Some(&win_c), gio::Cancellable::NONE, move |res| {
                 if let Ok(file) = res {
-                    if let Some(path) = file.path() {
+                    if let Some(mut path) = file.path() {
+                        if path.extension().is_none() {
+                            path.set_extension("ora");
+                        }
                         let mut st = st_rc.borrow_mut();
                         st.commit_active_text();
                         match st.doc.save_file(&path) {
@@ -2231,6 +2314,22 @@ pub fn build_main_window(
             });
         })
     };
+
+    let open_export_dialog = {
+        let win_c = window.clone();
+        let to_c = toast_overlay.clone();
+        let get_t = active_tab.clone();
+        let sy_c = call_sync.clone();
+        Rc::new(move || {
+            if let Some((st_rc, _, _)) = get_t() {
+                show_export_dialog(&win_c, &to_c, st_rc, sy_c.clone());
+            }
+        })
+    };
+    {
+        let f = open_export_dialog.clone();
+        btn_export.connect_clicked(move |_| f());
+    }
 
     let do_save = {
         let get_t = active_tab.clone();
@@ -2405,8 +2504,87 @@ pub fn build_main_window(
     }
 
     // ---- Menu Actions ----
+    add_window_action(&window, "new-tab", {
+        let mk = create_tab.clone();
+        move || mk(Document::new(1280, 720, Rgba::WHITE, tr(StrKey::BackgroundLayer)))
+    });
+    add_window_action(&window, "open-file", {
+        let f = do_open.clone();
+        move || f(false)
+    });
+    add_window_action(&window, "save-project", {
+        let f = do_save.clone();
+        move || f()
+    });
     add_window_action(&window, "save-as", {
         let f = show_save_as.clone();
+        move || f()
+    });
+    add_window_action(&window, "export-image", {
+        let f = open_export_dialog.clone();
+        move || f()
+    });
+    add_window_action(&window, "undo", {
+        let get_t = active_tab.clone();
+        let sy_c = call_sync.clone();
+        move || {
+            if let Some((st_rc, cv, _)) = get_t() {
+                let mut st = st_rc.borrow_mut();
+                if st.doc.undo() { st.invalidate(); st.invalidate_selection(); }
+                drop(st); cv.queue_draw(); sy_c();
+            }
+        }
+    });
+    add_window_action(&window, "redo", {
+        let get_t = active_tab.clone();
+        let sy_c = call_sync.clone();
+        move || {
+            if let Some((st_rc, cv, _)) = get_t() {
+                let mut st = st_rc.borrow_mut();
+                if st.doc.redo() { st.invalidate(); st.invalidate_selection(); }
+                drop(st); cv.queue_draw(); sy_c();
+            }
+        }
+    });
+    add_window_action(&window, "new-layer", {
+        let get_t = active_tab.clone();
+        let sy_c = call_sync.clone();
+        move || {
+            if let Some((st_rc, cv, _)) = get_t() {
+                let mut st = st_rc.borrow_mut();
+                let n = st.doc.layers.len() + 1;
+                st.doc.add_layer(format!("{} {n}", tr(StrKey::NewLayerName)), Rgba::TRANSPARENT);
+                st.invalidate();
+                drop(st); cv.queue_draw(); sy_c();
+            }
+        }
+    });
+    add_window_action(&window, "dup-layer", {
+        let get_t = active_tab.clone();
+        let sy_c = call_sync.clone();
+        move || {
+            if let Some((st_rc, cv, _)) = get_t() {
+                let mut st = st_rc.borrow_mut();
+                st.doc.duplicate_active_layer();
+                st.invalidate();
+                drop(st); cv.queue_draw(); sy_c();
+            }
+        }
+    });
+    add_window_action(&window, "merge-down", {
+        let get_t = active_tab.clone();
+        let sy_c = call_sync.clone();
+        move || {
+            if let Some((st_rc, cv, _)) = get_t() {
+                let mut st = st_rc.borrow_mut();
+                let i = st.doc.active_layer;
+                if st.doc.merge_layer_down(i) { st.invalidate(); }
+                drop(st); cv.queue_draw(); sy_c();
+            }
+        }
+    });
+    add_window_action(&window, "transform-layer", {
+        let f = open_transform_layer.clone();
         move || f()
     });
     add_window_action(&window, "import-layer", {
@@ -2546,9 +2724,10 @@ pub fn build_main_window(
         let win_c = window.clone();
         let to_c = toast_overlay.clone();
         let sy_c = call_sync.clone();
+        let bz_c = set_ai_busy.clone();
         move || {
             if let Some((st_rc, cv, _)) = get_t() {
-                show_ai_bokeh_dialog(&win_c, &to_c, st_rc, cv, sy_c.clone());
+                show_ai_bokeh_dialog(&win_c, &to_c, st_rc, cv, sy_c.clone(), bz_c.clone());
             }
         }
     });
@@ -2636,20 +2815,23 @@ pub fn build_main_window(
         }
     });
 
-    // ---- Global Keyboard Shortcuts (Ctrl+D Deselect, Shift Constrain, Enter Crop/Commit, Clipboard!) ----
+    // ---- Layout-Independent Global Keyboard Shortcuts (Capture Phase + XKB Keycodes for Arabic/RTL/All Layouts!) ----
     {
         let key_ctrl = EventControllerKey::new();
+        key_ctrl.set_propagation_phase(PropagationPhase::Capture);
         let get_t = active_tab.clone();
         let sy_k = call_sync.clone();
         let save_k = do_save.clone();
-        let save_as_k = show_save_as.clone();
+        let export_k = open_export_dialog.clone();
         let open_k = do_open.clone();
+        let mk_tab_k = create_tab.clone();
+        let tr_layer_k = open_transform_layer.clone();
         let crop_k = do_apply_crop.clone();
         let magic_erase_k = do_ai_magic_erase.clone();
         let win_k = window.clone();
         let tbtns_k = tool_buttons_rc.clone();
 
-        key_ctrl.connect_key_pressed(move |_, key, _, mods| {
+        key_ctrl.connect_key_pressed(move |_, key, keycode, mods| {
             let ctrl = mods.contains(gdk::ModifierType::CONTROL_MASK);
             let shift = mods.contains(gdk::ModifierType::SHIFT_MASK);
 
@@ -2659,7 +2841,12 @@ pub fn build_main_window(
                 }
             }
 
-            if !ctrl && matches!(gtk4::prelude::GtkWindowExt::focus(&win_k), Some(w) if w.is::<Entry>()) {
+            // While typing inside an Entry/SpinButton without Ctrl, never hijack normal typing!
+            let in_text_widget = matches!(
+                gtk4::prelude::GtkWindowExt::focus(&win_k),
+                Some(w) if w.is::<Entry>() || w.is::<SpinButton>()
+            );
+            if !ctrl && in_text_widget {
                 return glib::Propagation::Proceed;
             }
 
@@ -2672,46 +2859,101 @@ pub fn build_main_window(
                 return glib::Propagation::Stop;
             }
 
+            // Resolve physical Latin letter regardless of active keyboard layout (Arabic / Russian / Persian / etc.)!
+            let ch = physical_latin_key(key, keycode);
+            let activate_tool = |target: Tool| {
+                for &(t, ref tb) in tbtns_k.iter() {
+                    if t == target {
+                        tb.set_active(true);
+                        break;
+                    }
+                }
+            };
+
             if ctrl {
-                match key {
-                    gdk::Key::z | gdk::Key::Z if shift => {
+                match ch {
+                    Some('z') if shift => {
                         let mut st = st_rc.borrow_mut();
                         if st.doc.redo() { st.invalidate(); st.invalidate_selection(); }
                         drop(st); cv.queue_draw(); sy_k();
                         return glib::Propagation::Stop;
                     }
-                    gdk::Key::z | gdk::Key::Z => {
+                    Some('z') => {
                         let mut st = st_rc.borrow_mut();
                         if st.doc.undo() { st.invalidate(); st.invalidate_selection(); }
                         drop(st); cv.queue_draw(); sy_k();
                         return glib::Propagation::Stop;
                     }
-                    gdk::Key::y | gdk::Key::Y => {
+                    Some('y') => {
                         let mut st = st_rc.borrow_mut();
                         if st.doc.redo() { st.invalidate(); st.invalidate_selection(); }
                         drop(st); cv.queue_draw(); sy_k();
                         return glib::Propagation::Stop;
                     }
-                    gdk::Key::s | gdk::Key::S if shift => { save_as_k(); return glib::Propagation::Stop; }
-                    gdk::Key::s | gdk::Key::S => { save_k(); return glib::Propagation::Stop; }
-                    gdk::Key::o | gdk::Key::O => { open_k(false); return glib::Propagation::Stop; }
-                    gdk::Key::a | gdk::Key::A => {
+                    Some('s') if shift => { export_k(); return glib::Propagation::Stop; }
+                    Some('e') if shift => { export_k(); return glib::Propagation::Stop; }
+                    Some('s') => { save_k(); return glib::Propagation::Stop; }
+                    Some('o') => { open_k(false); return glib::Propagation::Stop; }
+                    Some('n') if shift => {
+                        let mut st = st_rc.borrow_mut();
+                        let n = st.doc.layers.len() + 1;
+                        st.doc.add_layer(format!("{} {n}", tr(StrKey::NewLayerName)), Rgba::TRANSPARENT);
+                        st.invalidate();
+                        drop(st); cv.queue_draw(); sy_k();
+                        return glib::Propagation::Stop;
+                    }
+                    Some('n') => {
+                        mk_tab_k(Document::new(1280, 720, Rgba::WHITE, tr(StrKey::BackgroundLayer)));
+                        return glib::Propagation::Stop;
+                    }
+                    Some('j') => {
+                        let mut st = st_rc.borrow_mut();
+                        st.doc.duplicate_active_layer();
+                        st.invalidate();
+                        drop(st); cv.queue_draw(); sy_k();
+                        return glib::Propagation::Stop;
+                    }
+                    Some('e') => {
+                        let mut st = st_rc.borrow_mut();
+                        let i = st.doc.active_layer;
+                        if st.doc.merge_layer_down(i) { st.invalidate(); }
+                        drop(st); cv.queue_draw(); sy_k();
+                        return glib::Propagation::Stop;
+                    }
+                    Some('t') => {
+                        tr_layer_k();
+                        return glib::Propagation::Stop;
+                    }
+                    Some('i') if shift => {
+                        let mut st = st_rc.borrow_mut();
+                        st.doc.invert_selection();
+                        st.invalidate_selection();
+                        drop(st); cv.queue_draw(); sy_k();
+                        return glib::Propagation::Stop;
+                    }
+                    Some('a') => {
+                        if in_text_widget {
+                            return glib::Propagation::Proceed;
+                        }
                         let mut st = st_rc.borrow_mut();
                         st.doc.select_all();
                         st.invalidate_selection();
                         drop(st); cv.queue_draw(); sy_k();
                         return glib::Propagation::Stop;
                     }
-                    gdk::Key::d | gdk::Key::D => {
-                        // Photoshop-standard Ctrl+D Deselect!
+                    Some('d') => {
                         let mut st = st_rc.borrow_mut();
                         st.doc.clear_selection();
+                        st.sam_points.clear();
                         st.invalidate();
                         st.invalidate_selection();
                         drop(st); cv.queue_draw(); sy_k();
                         return glib::Propagation::Stop;
                     }
-                    gdk::Key::c | gdk::Key::C => {
+                    Some('c') => {
+                        if in_text_widget {
+                            return glib::Propagation::Proceed;
+                        }
                         if let Some(buf) = st_rc.borrow().doc.copy_selection() {
                             if let Ok(png) = buf.to_png_bytes() {
                                 if let Some(disp) = gdk::Display::default() {
@@ -2724,7 +2966,10 @@ pub fn build_main_window(
                         }
                         return glib::Propagation::Stop;
                     }
-                    gdk::Key::x | gdk::Key::X => {
+                    Some('x') => {
+                        if in_text_widget {
+                            return glib::Propagation::Proceed;
+                        }
                         if st_rc.borrow().doc.is_active_layer_locked() {
                             show_original_protected_dialog(&win_k, st_rc, cv, sy_k.clone());
                             return glib::Propagation::Stop;
@@ -2746,7 +2991,10 @@ pub fn build_main_window(
                         drop(st); cv.queue_draw(); sy_k();
                         return glib::Propagation::Stop;
                     }
-                    gdk::Key::v | gdk::Key::V => {
+                    Some('v') => {
+                        if in_text_widget {
+                            return glib::Propagation::Proceed;
+                        }
                         if let Some(disp) = gdk::Display::default() {
                             let st_p = st_rc.clone();
                             let cv_p = cv.clone();
@@ -2768,40 +3016,79 @@ pub fn build_main_window(
                         }
                         return glib::Propagation::Stop;
                     }
-                    gdk::Key::plus | gdk::Key::equal | gdk::Key::KP_Add => {
-                        let mut st = st_rc.borrow_mut();
-                        st.user_panned_or_zoomed = true;
-                        st.zoom = (st.zoom * 1.25).clamp(0.1, 32.0);
-                        drop(st); cv.queue_draw(); sy_k();
-                        return glib::Propagation::Stop;
-                    }
-                    gdk::Key::minus | gdk::Key::KP_Subtract => {
-                        let mut st = st_rc.borrow_mut();
-                        st.user_panned_or_zoomed = true;
-                        st.zoom = (st.zoom / 1.25).clamp(0.1, 32.0);
-                        drop(st); cv.queue_draw(); sy_k();
-                        return glib::Propagation::Stop;
-                    }
-                    gdk::Key::_0 | gdk::Key::KP_0 => {
-                        let mut st = st_rc.borrow_mut();
-                        st.user_panned_or_zoomed = true;
-                        st.zoom = 1.0; st.pan_x = 0.0; st.pan_y = 0.0;
-                        drop(st); cv.queue_draw(); sy_k();
-                        return glib::Propagation::Stop;
-                    }
-                    _ => {}
+                    _ => match key {
+                        gdk::Key::plus | gdk::Key::equal | gdk::Key::KP_Add => {
+                            let mut st = st_rc.borrow_mut();
+                            st.user_panned_or_zoomed = true;
+                            st.zoom = (st.zoom * 1.25).clamp(0.1, 32.0);
+                            drop(st); cv.queue_draw(); sy_k();
+                            return glib::Propagation::Stop;
+                        }
+                        gdk::Key::minus | gdk::Key::KP_Subtract => {
+                            let mut st = st_rc.borrow_mut();
+                            st.user_panned_or_zoomed = true;
+                            st.zoom = (st.zoom / 1.25).clamp(0.1, 32.0);
+                            drop(st); cv.queue_draw(); sy_k();
+                            return glib::Propagation::Stop;
+                        }
+                        gdk::Key::_0 | gdk::Key::KP_0 => {
+                            let mut st = st_rc.borrow_mut();
+                            st.user_panned_or_zoomed = true;
+                            st.zoom = 1.0; st.pan_x = 0.0; st.pan_y = 0.0;
+                            drop(st); cv.queue_draw(); sy_k();
+                            return glib::Propagation::Stop;
+                        }
+                        _ => {}
+                    },
                 }
             } else {
-                match key {
-                    gdk::Key::v | gdk::Key::V => {
-                        for &(t, ref tb) in tbtns_k.iter() {
-                            if t == Tool::Move {
-                                tb.set_active(true);
-                                break;
-                            }
+                // Single-key Photoshop / Photopea tool & brush shortcuts (layout-independent!)
+                if let Some(c) = ch {
+                    match c {
+                        'v' => { activate_tool(Tool::Move); return glib::Propagation::Stop; }
+                        'q' => { activate_tool(Tool::SmartSelect); return glib::Propagation::Stop; }
+                        'm' => { activate_tool(Tool::SelectRect); return glib::Propagation::Stop; }
+                        'l' => { activate_tool(Tool::SelectLasso); return glib::Propagation::Stop; }
+                        'w' => { activate_tool(Tool::MagicWand); return glib::Propagation::Stop; }
+                        'b' => { activate_tool(Tool::Brush); return glib::Propagation::Stop; }
+                        'e' => { activate_tool(Tool::Eraser); return glib::Propagation::Stop; }
+                        'k' => { activate_tool(Tool::MagicEraser); return glib::Propagation::Stop; }
+                        'g' => { activate_tool(Tool::Fill); return glib::Propagation::Stop; }
+                        't' => { activate_tool(Tool::Text); return glib::Propagation::Stop; }
+                        'u' => { activate_tool(Tool::Shape); return glib::Propagation::Stop; }
+                        'i' => { activate_tool(Tool::Eyedropper); return glib::Propagation::Stop; }
+                        'n' => { activate_tool(Tool::StepStamp); return glib::Propagation::Stop; }
+                        'r' => { activate_tool(Tool::BlurBrush); return glib::Propagation::Stop; }
+                        'c' => { activate_tool(Tool::Crop); return glib::Propagation::Stop; }
+                        'z' => { activate_tool(Tool::Zoom); return glib::Propagation::Stop; }
+                        'x' => {
+                            st_rc.borrow_mut().swap_colors();
+                            cv.queue_draw(); sy_k();
+                            return glib::Propagation::Stop;
                         }
-                        return glib::Propagation::Stop;
+                        'd' => {
+                            let mut st = st_rc.borrow_mut();
+                            st.color1 = Rgba::BLACK;
+                            st.color2 = Rgba::WHITE;
+                            drop(st); cv.queue_draw(); sy_k();
+                            return glib::Propagation::Stop;
+                        }
+                        '[' => {
+                            let mut st = st_rc.borrow_mut();
+                            st.brush_size = (st.brush_size - 2.0).max(1.0);
+                            drop(st); cv.queue_draw(); sy_k();
+                            return glib::Propagation::Stop;
+                        }
+                        ']' => {
+                            let mut st = st_rc.borrow_mut();
+                            st.brush_size = (st.brush_size + 2.0).min(200.0);
+                            drop(st); cv.queue_draw(); sy_k();
+                            return glib::Propagation::Stop;
+                        }
+                        _ => {}
                     }
+                }
+                match key {
                     gdk::Key::Up | gdk::Key::Down | gdk::Key::Left | gdk::Key::Right => {
                         let is_move = st_rc.borrow().tool == Tool::Move;
                         if is_move {
@@ -2972,4 +3259,46 @@ fn add_window_action<F: Fn() + 'static>(win: &adw::ApplicationWindow, name: &str
     let act = gio::SimpleAction::new(name, None);
     act.connect_activate(move |_, _| f());
     win.add_action(&act);
+}
+
+/// Resolve physical QWERTY Latin key regardless of active keyboard layout (Arabic / Persian / Russian / etc.)
+/// using standard Linux XKB/evdev hardware keycodes so Ctrl+Z, Ctrl+S, V, B, E, etc. ALWAYS work!
+fn physical_latin_key(key: gdk::Key, keycode: u32) -> Option<char> {
+    if let Some(u) = key.to_unicode() {
+        let low = u.to_ascii_lowercase();
+        if low.is_ascii_lowercase() || low == '[' || low == ']' {
+            return Some(low);
+        }
+    }
+    match keycode {
+        24 => Some('q'),
+        25 => Some('w'),
+        26 => Some('e'),
+        27 => Some('r'),
+        28 => Some('t'),
+        29 => Some('y'),
+        30 => Some('u'),
+        31 => Some('i'),
+        32 => Some('o'),
+        33 => Some('p'),
+        34 => Some('['),
+        35 => Some(']'),
+        38 => Some('a'),
+        39 => Some('s'),
+        40 => Some('d'),
+        41 => Some('f'),
+        42 => Some('g'),
+        43 => Some('h'),
+        44 => Some('j'),
+        45 => Some('k'),
+        46 => Some('l'),
+        52 => Some('z'),
+        53 => Some('x'),
+        54 => Some('c'),
+        55 => Some('v'),
+        56 => Some('b'),
+        57 => Some('n'),
+        58 => Some('m'),
+        _ => None,
+    }
 }

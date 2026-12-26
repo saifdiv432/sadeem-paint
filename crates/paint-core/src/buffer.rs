@@ -492,6 +492,102 @@ impl PixelBuffer {
         Ok(cursor.into_inner())
     }
 
+    /// Encode this buffer into bytes in the requested image format (`png`, `jpg`, `webp`, `tiff`, `bmp`, `gif`, `ico`)
+    /// with configurable JPEG quality (`10..=100`). Used by Pro Export dialog for both live size preview and export!
+    pub fn encode_format(&self, fmt: &str, jpeg_quality: u8) -> Result<Vec<u8>, String> {
+        let ext = fmt.trim().trim_start_matches('.').to_ascii_lowercase();
+        let mut cursor = Cursor::new(Vec::new());
+        match ext.as_str() {
+            "jpg" | "jpeg" => {
+                let mut flat = Self::new(self.width, self.height, Rgba::WHITE);
+                flat.blit_over(self, 0, 0, 1.0);
+                let flat_rgba = RgbaImage::from_raw(flat.width, flat.height, flat.data)
+                    .ok_or_else(|| "Invalid flat buffer".to_string())?;
+                let rgb = DynamicImage::ImageRgba8(flat_rgba).to_rgb8();
+                let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(
+                    &mut cursor,
+                    jpeg_quality.clamp(10, 100),
+                );
+                enc.encode_image(&rgb)
+                    .map_err(|e| format!("JPEG encode failed: {e}"))?;
+            }
+            "bmp" => {
+                let mut flat = Self::new(self.width, self.height, Rgba::WHITE);
+                flat.blit_over(self, 0, 0, 1.0);
+                let flat_rgba = RgbaImage::from_raw(flat.width, flat.height, flat.data)
+                    .ok_or_else(|| "Invalid flat buffer".to_string())?;
+                DynamicImage::ImageRgba8(flat_rgba)
+                    .to_rgb8()
+                    .write_to(&mut cursor, ImageFormat::Bmp)
+                    .map_err(|e| format!("BMP encode failed: {e}"))?;
+            }
+            "webp" => {
+                let img = RgbaImage::from_raw(self.width, self.height, self.data.clone())
+                    .ok_or_else(|| "Invalid RGBA buffer".to_string())?;
+                DynamicImage::ImageRgba8(img)
+                    .write_to(&mut cursor, ImageFormat::WebP)
+                    .map_err(|e| format!("WebP encode failed: {e}"))?;
+            }
+            "tif" | "tiff" => {
+                let img = RgbaImage::from_raw(self.width, self.height, self.data.clone())
+                    .ok_or_else(|| "Invalid RGBA buffer".to_string())?;
+                DynamicImage::ImageRgba8(img)
+                    .write_to(&mut cursor, ImageFormat::Tiff)
+                    .map_err(|e| format!("TIFF encode failed: {e}"))?;
+            }
+            "gif" => {
+                let img = RgbaImage::from_raw(self.width, self.height, self.data.clone())
+                    .ok_or_else(|| "Invalid RGBA buffer".to_string())?;
+                DynamicImage::ImageRgba8(img)
+                    .write_to(&mut cursor, ImageFormat::Gif)
+                    .map_err(|e| format!("GIF encode failed: {e}"))?;
+            }
+            "ico" => {
+                let ico_buf = if self.width > 256 || self.height > 256 {
+                    let sc = 256.0 / self.width.max(self.height) as f32;
+                    let nw = ((self.width as f32 * sc).round() as u32).clamp(1, 256);
+                    let nh = ((self.height as f32 * sc).round() as u32).clamp(1, 256);
+                    self.scale(nw, nh, ResizeFilter::Bilinear)
+                } else {
+                    self.clone()
+                };
+                let img = RgbaImage::from_raw(ico_buf.width, ico_buf.height, ico_buf.data)
+                    .ok_or_else(|| "Invalid ICO buffer".to_string())?;
+                DynamicImage::ImageRgba8(img)
+                    .write_to(&mut cursor, ImageFormat::Ico)
+                    .map_err(|e| format!("ICO encode failed: {e}"))?;
+            }
+            _ => {
+                return self.to_png_bytes();
+            }
+        }
+        Ok(cursor.into_inner())
+    }
+
+    /// Bounding box `(x, y, w, h)` of non-transparent pixels in this buffer.
+    pub fn non_transparent_bounds(&self) -> Option<(u32, u32, u32, u32)> {
+        let mut min_x = u32::MAX;
+        let mut min_y = u32::MAX;
+        let mut max_x = 0u32;
+        let mut max_y = 0u32;
+        for y in 0..self.height {
+            let row = (y as usize) * (self.width as usize) * 4;
+            for x in 0..self.width {
+                if self.data[row + (x as usize) * 4 + 3] > 0 {
+                    min_x = min_x.min(x);
+                    min_y = min_y.min(y);
+                    max_x = max_x.max(x);
+                    max_y = max_y.max(y);
+                }
+            }
+        }
+        if min_x <= max_x && min_y <= max_y {
+            Some((min_x, min_y, max_x - min_x + 1, max_y - min_y + 1))
+        } else {
+            None
+        }
+    }
+
     pub fn save_file(&self, path: &Path) -> Result<(), String> {
         let ext = path
             .extension()

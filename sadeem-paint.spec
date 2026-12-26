@@ -1,7 +1,7 @@
 %global debug_package %{nil}
 
 Name:           sadeem-paint
-Version:        %{?pkg_version}%{!?pkg_version:1.0.0}
+Version:        %{?pkg_version}%{!?pkg_version:1.1.0}
 Release:        1
 Summary:        Sadeem Paint — Native Rust + GTK4/Libadwaita Drawing & Image Editing Studio
 License:        GPL-3.0-or-later
@@ -61,5 +61,9 @@ update-desktop-database %{_datadir}/applications >/dev/null 2>&1 || :
 %{_datadir}/icons/hicolor/scalable/apps/sadeem-paint.svg
 
 %changelog
+* Sat Dec 26 2026 Sadeem OS <saifdiv432@users.noreply.github.com> - 1.1.0-1
+- Fix MobileSAM 1024px coordinate alignment, LaMa aspect-preserving inpainting, and IS-Net edge defringing
+- Add persistent AI Spinner overlay, Arabic/layout-independent keyboard shortcuts, Pro Export dialog, editable .ora save, Transform Layer (Ctrl+T), natural autohiding tabs, pure-fill GTK 4.20+ symbolic icons, and 8-handle Live Shape/Text resizing
+
 * Sat Dec 26 2026 Sadeem OS <saifdiv432@users.noreply.github.com> - 1.0.0-1
 - Initial standalone v1.0.0 release of Sadeem Paint in Rust + GTK4/Libadwaita
