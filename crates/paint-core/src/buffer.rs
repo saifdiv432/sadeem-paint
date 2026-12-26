@@ -1,0 +1,555 @@
+//! Straight RGBA8 pixel buffer with fast transforms and image I/O.
+
+use crate::color::{blend_over, Rgba};
+use image::{DynamicImage, ImageFormat, RgbaImage};
+use std::io::Cursor;
+use std::path::Path;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PixelBuffer {
+    pub width: u32,
+    pub height: u32,
+    pub data: Vec<u8>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResizeFilter {
+    Nearest,
+    Bilinear,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CanvasAnchor {
+    TopLeft,
+    Center,
+}
+
+impl PixelBuffer {
+    pub fn new(width: u32, height: u32, fill: Rgba) -> Self {
+        let w = width.max(1);
+        let h = height.max(1);
+        let len = (w as usize) * (h as usize) * 4;
+        let mut data = vec![0u8; len];
+        if fill != Rgba::TRANSPARENT {
+            let px = fill.to_array();
+            for chunk in data.chunks_exact_mut(4) {
+                chunk.copy_from_slice(&px);
+            }
+        }
+        Self {
+            width: w,
+            height: h,
+            data,
+        }
+    }
+
+    pub fn transparent(width: u32, height: u32) -> Self {
+        Self::new(width, height, Rgba::TRANSPARENT)
+    }
+
+    pub fn from_raw(width: u32, height: u32, data: Vec<u8>) -> Option<Self> {
+        let expected = (width as usize).checked_mul(height as usize)?.checked_mul(4)?;
+        if data.len() != expected || width == 0 || height == 0 {
+            return None;
+        }
+        Some(Self {
+            width,
+            height,
+            data,
+        })
+    }
+
+    #[inline]
+    pub fn in_bounds(&self, x: i32, y: i32) -> bool {
+        x >= 0 && y >= 0 && (x as u32) < self.width && (y as u32) < self.height
+    }
+
+    #[inline]
+    pub fn get_pixel(&self, x: u32, y: u32) -> Rgba {
+        if x >= self.width || y >= self.height {
+            return Rgba::TRANSPARENT;
+        }
+        let idx = ((y as usize) * (self.width as usize) + (x as usize)) * 4;
+        Rgba::from_slice(&self.data[idx..idx + 4])
+    }
+
+    #[inline]
+    pub fn set_pixel(&mut self, x: u32, y: u32, c: Rgba) {
+        if x >= self.width || y >= self.height {
+            return;
+        }
+        let idx = ((y as usize) * (self.width as usize) + (x as usize)) * 4;
+        self.data[idx..idx + 4].copy_from_slice(&c.to_array());
+    }
+
+    #[inline]
+    pub fn blend_pixel(&mut self, x: u32, y: u32, src: Rgba) {
+        if x >= self.width || y >= self.height || src.a == 0 {
+            return;
+        }
+        let idx = ((y as usize) * (self.width as usize) + (x as usize)) * 4;
+        let dst = Rgba::from_slice(&self.data[idx..idx + 4]);
+        let out = blend_over(dst, src);
+        self.data[idx..idx + 4].copy_from_slice(&out.to_array());
+    }
+
+    pub fn fill(&mut self, c: Rgba) {
+        let px = c.to_array();
+        for chunk in self.data.chunks_exact_mut(4) {
+            chunk.copy_from_slice(&px);
+        }
+    }
+
+    pub fn clear(&mut self) {
+        self.data.fill(0);
+    }
+
+    /// Return a copy of this buffer shifted by signed pixel offset `(dx, dy)`, filling exposed edges with `fill`.
+    pub fn shifted(&self, dx: i32, dy: i32, fill: Rgba) -> Self {
+        if dx == 0 && dy == 0 {
+            return self.clone();
+        }
+        let mut out = Self::new(self.width, self.height, fill);
+        let w = self.width as i32;
+        let h = self.height as i32;
+        let src_x0 = (-dx).max(0);
+        let src_y0 = (-dy).max(0);
+        let src_x1 = (w - dx).min(w);
+        let src_y1 = (h - dy).min(h);
+        if src_x0 >= src_x1 || src_y0 >= src_y1 {
+            return out;
+        }
+        let copy_w = (src_x1 - src_x0) as usize * 4;
+        for sy in src_y0..src_y1 {
+            let ty = (sy + dy) as usize;
+            let src_start = ((sy as usize) * (self.width as usize) + (src_x0 as usize)) * 4;
+            let dst_start = (ty * (self.width as usize) + ((src_x0 + dx) as usize)) * 4;
+            out.data[dst_start..dst_start + copy_w]
+                .copy_from_slice(&self.data[src_start..src_start + copy_w]);
+        }
+        out
+    }
+
+    /// Blit another buffer onto self at signed offset `(dx, dy)`.
+    pub fn blit_over(&mut self, src: &PixelBuffer, dx: i32, dy: i32, opacity: f32) {
+        let opacity = opacity.clamp(0.0, 1.0);
+        if opacity <= 0.0 {
+            return;
+        }
+        for sy in 0..src.height {
+            let ty = dy + sy as i32;
+            if ty < 0 || ty >= self.height as i32 {
+                continue;
+            }
+            for sx in 0..src.width {
+                let tx = dx + sx as i32;
+                if tx < 0 || tx >= self.width as i32 {
+                    continue;
+                }
+                let mut px = src.get_pixel(sx, sy);
+                if px.a == 0 {
+                    continue;
+                }
+                if opacity < 0.999 {
+                    px.a = ((px.a as f32) * opacity).round().clamp(0.0, 255.0) as u8;
+                }
+                self.blend_pixel(tx as u32, ty as u32, px);
+            }
+        }
+    }
+
+    pub fn crop(&self, x: u32, y: u32, w: u32, h: u32) -> Self {
+        let x0 = x.min(self.width.saturating_sub(1));
+        let y0 = y.min(self.height.saturating_sub(1));
+        let cw = w.max(1).min(self.width - x0);
+        let ch = h.max(1).min(self.height - y0);
+        let mut out = Self::transparent(cw, ch);
+        for row in 0..ch {
+            let src_start = (((y0 + row) as usize) * (self.width as usize) + (x0 as usize)) * 4;
+            let dst_start = (row as usize) * (cw as usize) * 4;
+            let bytes = (cw as usize) * 4;
+            out.data[dst_start..dst_start + bytes]
+                .copy_from_slice(&self.data[src_start..src_start + bytes]);
+        }
+        out
+    }
+
+    pub fn resize_canvas(&self, new_w: u32, new_h: u32, anchor: CanvasAnchor, bg: Rgba) -> Self {
+        let nw = new_w.max(1);
+        let nh = new_h.max(1);
+        let mut out = Self::new(nw, nh, bg);
+        let (ox, oy) = match anchor {
+            CanvasAnchor::TopLeft => (0i32, 0i32),
+            CanvasAnchor::Center => (
+                (nw as i32 - self.width as i32) / 2,
+                (nh as i32 - self.height as i32) / 2,
+            ),
+        };
+        for sy in 0..self.height {
+            let dy = sy as i32 + oy;
+            if dy < 0 || dy >= nh as i32 {
+                continue;
+            }
+            for sx in 0..self.width {
+                let dx = sx as i32 + ox;
+                if dx < 0 || dx >= nw as i32 {
+                    continue;
+                }
+                out.set_pixel(dx as u32, dy as u32, self.get_pixel(sx, sy));
+            }
+        }
+        out
+    }
+
+    pub fn scale(&self, new_w: u32, new_h: u32, filter: ResizeFilter) -> Self {
+        let nw = new_w.max(1);
+        let nh = new_h.max(1);
+        if nw == self.width && nh == self.height {
+            return self.clone();
+        }
+        let mut out = Self::transparent(nw, nh);
+        match filter {
+            ResizeFilter::Nearest => {
+                for dy in 0..nh {
+                    let sy = ((dy as u64 * self.height as u64) / nh as u64).min(self.height as u64 - 1) as u32;
+                    for dx in 0..nw {
+                        let sx = ((dx as u64 * self.width as u64) / nw as u64).min(self.width as u64 - 1) as u32;
+                        out.set_pixel(dx, dy, self.get_pixel(sx, sy));
+                    }
+                }
+            }
+            ResizeFilter::Bilinear => {
+                let x_scale = self.width as f32 / nw as f32;
+                let y_scale = self.height as f32 / nh as f32;
+                for dy in 0..nh {
+                    let fy = (dy as f32 + 0.5) * y_scale - 0.5;
+                    let y0 = (fy.floor() as i32).clamp(0, self.height as i32 - 1) as u32;
+                    let y1 = (y0 + 1).min(self.height - 1);
+                    let wy = (fy - y0 as f32).clamp(0.0, 1.0);
+                    for dx in 0..nw {
+                        let fx = (dx as f32 + 0.5) * x_scale - 0.5;
+                        let x0 = (fx.floor() as i32).clamp(0, self.width as i32 - 1) as u32;
+                        let x1 = (x0 + 1).min(self.width - 1);
+                        let wx = (fx - x0 as f32).clamp(0.0, 1.0);
+
+                        let c00 = self.get_pixel(x0, y0);
+                        let c10 = self.get_pixel(x1, y0);
+                        let c01 = self.get_pixel(x0, y1);
+                        let c11 = self.get_pixel(x1, y1);
+
+                        let w00 = (1.0 - wx) * (1.0 - wy);
+                        let w10 = wx * (1.0 - wy);
+                        let w01 = (1.0 - wx) * wy;
+                        let w11 = wx * wy;
+
+                        // Premultiplied bilinear avoids dark halos around transparency
+                        let a00 = c00.a as f32 / 255.0;
+                        let a10 = c10.a as f32 / 255.0;
+                        let a01 = c01.a as f32 / 255.0;
+                        let a11 = c11.a as f32 / 255.0;
+
+                        let out_a = w00 * a00 + w10 * a10 + w01 * a01 + w11 * a11;
+                        if out_a <= 1e-6 {
+                            out.set_pixel(dx, dy, Rgba::TRANSPARENT);
+                        } else {
+                            let r = (w00 * c00.r as f32 * a00
+                                + w10 * c10.r as f32 * a10
+                                + w01 * c01.r as f32 * a01
+                                + w11 * c11.r as f32 * a11)
+                                / out_a;
+                            let g = (w00 * c00.g as f32 * a00
+                                + w10 * c10.g as f32 * a10
+                                + w01 * c01.g as f32 * a01
+                                + w11 * c11.g as f32 * a11)
+                                / out_a;
+                            let b = (w00 * c00.b as f32 * a00
+                                + w10 * c10.b as f32 * a10
+                                + w01 * c01.b as f32 * a01
+                                + w11 * c11.b as f32 * a11)
+                                / out_a;
+                            out.set_pixel(
+                                dx,
+                                dy,
+                                Rgba::new(
+                                    r.round().clamp(0.0, 255.0) as u8,
+                                    g.round().clamp(0.0, 255.0) as u8,
+                                    b.round().clamp(0.0, 255.0) as u8,
+                                    (out_a * 255.0).round().clamp(0.0, 255.0) as u8,
+                                ),
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    pub fn flip_horizontal(&self) -> Self {
+        let mut out = Self::transparent(self.width, self.height);
+        for y in 0..self.height {
+            for x in 0..self.width {
+                out.set_pixel(self.width - 1 - x, y, self.get_pixel(x, y));
+            }
+        }
+        out
+    }
+
+    pub fn flip_vertical(&self) -> Self {
+        let mut out = Self::transparent(self.width, self.height);
+        let row_bytes = (self.width as usize) * 4;
+        for y in 0..self.height {
+            let src_start = (y as usize) * row_bytes;
+            let dst_start = ((self.height - 1 - y) as usize) * row_bytes;
+            out.data[dst_start..dst_start + row_bytes]
+                .copy_from_slice(&self.data[src_start..src_start + row_bytes]);
+        }
+        out
+    }
+
+    pub fn rotate_90_cw(&self) -> Self {
+        let mut out = Self::transparent(self.height, self.width);
+        for y in 0..self.height {
+            for x in 0..self.width {
+                out.set_pixel(self.height - 1 - y, x, self.get_pixel(x, y));
+            }
+        }
+        out
+    }
+
+    pub fn rotate_90_ccw(&self) -> Self {
+        let mut out = Self::transparent(self.height, self.width);
+        for y in 0..self.height {
+            for x in 0..self.width {
+                out.set_pixel(y, self.width - 1 - x, self.get_pixel(x, y));
+            }
+        }
+        out
+    }
+
+    pub fn rotate_180(&self) -> Self {
+        let mut out = Self::transparent(self.width, self.height);
+        for y in 0..self.height {
+            for x in 0..self.width {
+                out.set_pixel(self.width - 1 - x, self.height - 1 - y, self.get_pixel(x, y));
+            }
+        }
+        out
+    }
+
+    /// Arbitrary angle rotation (degrees clockwise) with bilinear sampling.
+    pub fn rotate_angle(&self, degrees: f32) -> Self {
+        let rad = degrees.to_radians();
+        let cos = rad.cos();
+        let sin = rad.sin();
+        let w = self.width as f32;
+        let h = self.height as f32;
+        let new_w = (w * cos.abs() + h * sin.abs()).ceil().max(1.0) as u32;
+        let new_h = (w * sin.abs() + h * cos.abs()).ceil().max(1.0) as u32;
+        let cx_old = w * 0.5;
+        let cy_old = h * 0.5;
+        let cx_new = new_w as f32 * 0.5;
+        let cy_new = new_h as f32 * 0.5;
+
+        let mut out = Self::transparent(new_w, new_h);
+        for dy in 0..new_h {
+            let ry = dy as f32 + 0.5 - cy_new;
+            for dx in 0..new_w {
+                let rx = dx as f32 + 0.5 - cx_new;
+                let sx = rx * cos + ry * sin + cx_old - 0.5;
+                let sy = -rx * sin + ry * cos + cy_old - 0.5;
+                if let Some(c) = self.sample_bilinear(sx, sy) {
+                    out.set_pixel(dx, dy, c);
+                }
+            }
+        }
+        out
+    }
+
+    /// Skew image horizontally and vertically by degrees (matches Windows Paint Resize & Skew).
+    pub fn skew(&self, deg_x: f32, deg_y: f32) -> Self {
+        let tx = deg_x.clamp(-85.0, 85.0).to_radians().tan();
+        let ty = deg_y.clamp(-85.0, 85.0).to_radians().tan();
+        if tx.abs() < 1e-5 && ty.abs() < 1e-5 {
+            return self.clone();
+        }
+        let w = self.width as f32;
+        let h = self.height as f32;
+        let corners = [(0.0f32, 0.0f32), (w, 0.0), (0.0, h), (w, h)];
+        let mut min_x = f32::MAX;
+        let mut max_x = f32::MIN;
+        let mut min_y = f32::MAX;
+        let mut max_y = f32::MIN;
+        for (x, y) in corners {
+            let nx = x + tx * y;
+            let ny = y + ty * x;
+            min_x = min_x.min(nx);
+            max_x = max_x.max(nx);
+            min_y = min_y.min(ny);
+            max_y = max_y.max(ny);
+        }
+        let det = 1.0 - tx * ty;
+        if det.abs() < 1e-4 {
+            return self.clone();
+        }
+        let nw = (max_x - min_x).ceil().clamp(1.0, 8192.0) as u32;
+        let nh = (max_y - min_y).ceil().clamp(1.0, 8192.0) as u32;
+        let mut out = Self::transparent(nw, nh);
+        for dy in 0..nh {
+            let py = dy as f32 + min_y;
+            for dx in 0..nw {
+                let px = dx as f32 + min_x;
+                let sx = (px - tx * py) / det;
+                let sy = (py - ty * px) / det;
+                if let Some(c) = self.sample_bilinear(sx, sy) {
+                    out.set_pixel(dx, dy, c);
+                }
+            }
+        }
+        out
+    }
+
+    pub fn sample_bilinear(&self, x: f32, y: f32) -> Option<Rgba> {
+        if x < -0.5 || y < -0.5 || x > self.width as f32 - 0.5 || y > self.height as f32 - 0.5 {
+            return None;
+        }
+        let x0 = (x.floor() as i32).clamp(0, self.width as i32 - 1) as u32;
+        let y0 = (y.floor() as i32).clamp(0, self.height as i32 - 1) as u32;
+        let x1 = (x0 + 1).min(self.width - 1);
+        let y1 = (y0 + 1).min(self.height - 1);
+        let wx = (x - x0 as f32).clamp(0.0, 1.0);
+        let wy = (y - y0 as f32).clamp(0.0, 1.0);
+        let c00 = self.get_pixel(x0, y0);
+        let c10 = self.get_pixel(x1, y0);
+        let c01 = self.get_pixel(x0, y1);
+        let c11 = self.get_pixel(x1, y1);
+        let w00 = (1.0 - wx) * (1.0 - wy);
+        let w10 = wx * (1.0 - wy);
+        let w01 = (1.0 - wx) * wy;
+        let w11 = wx * wy;
+        let a00 = c00.a as f32 / 255.0;
+        let a10 = c10.a as f32 / 255.0;
+        let a01 = c01.a as f32 / 255.0;
+        let a11 = c11.a as f32 / 255.0;
+        let out_a = w00 * a00 + w10 * a10 + w01 * a01 + w11 * a11;
+        if out_a <= 1e-6 {
+            return Some(Rgba::TRANSPARENT);
+        }
+        let r = (w00 * c00.r as f32 * a00
+            + w10 * c10.r as f32 * a10
+            + w01 * c01.r as f32 * a01
+            + w11 * c11.r as f32 * a11)
+            / out_a;
+        let g = (w00 * c00.g as f32 * a00
+            + w10 * c10.g as f32 * a10
+            + w01 * c01.g as f32 * a01
+            + w11 * c11.g as f32 * a11)
+            / out_a;
+        let b = (w00 * c00.b as f32 * a00
+            + w10 * c10.b as f32 * a10
+            + w01 * c01.b as f32 * a01
+            + w11 * c11.b as f32 * a11)
+            / out_a;
+        Some(Rgba::new(
+            r.round().clamp(0.0, 255.0) as u8,
+            g.round().clamp(0.0, 255.0) as u8,
+            b.round().clamp(0.0, 255.0) as u8,
+            (out_a * 255.0).round().clamp(0.0, 255.0) as u8,
+        ))
+    }
+
+    pub fn from_image_bytes(bytes: &[u8]) -> Result<Self, String> {
+        let img = image::load_from_memory(bytes)
+            .map_err(|e| format!("Failed to decode image: {e}"))?
+            .to_rgba8();
+        let (w, h) = img.dimensions();
+        Ok(Self {
+            width: w.max(1),
+            height: h.max(1),
+            data: img.into_raw(),
+        })
+    }
+
+    pub fn load_file(path: &Path) -> Result<Self, String> {
+        let img = image::open(path)
+            .map_err(|e| format!("Failed to open {}: {e}", path.display()))?
+            .to_rgba8();
+        let (w, h) = img.dimensions();
+        Ok(Self {
+            width: w.max(1),
+            height: h.max(1),
+            data: img.into_raw(),
+        })
+    }
+
+    pub fn to_png_bytes(&self) -> Result<Vec<u8>, String> {
+        let img = RgbaImage::from_raw(self.width, self.height, self.data.clone())
+            .ok_or_else(|| "Invalid RGBA buffer dimensions".to_string())?;
+        let mut cursor = Cursor::new(Vec::new());
+        DynamicImage::ImageRgba8(img)
+            .write_to(&mut cursor, ImageFormat::Png)
+            .map_err(|e| format!("PNG encode failed: {e}"))?;
+        Ok(cursor.into_inner())
+    }
+
+    pub fn save_file(&self, path: &Path) -> Result<(), String> {
+        let ext = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("png")
+            .to_ascii_lowercase();
+        let img = RgbaImage::from_raw(self.width, self.height, self.data.clone())
+            .ok_or_else(|| "Invalid RGBA buffer dimensions".to_string())?;
+        let dyn_img = DynamicImage::ImageRgba8(img);
+        match ext.as_str() {
+            "jpg" | "jpeg" => {
+                // Flatten transparency onto white for JPEG
+                let mut flat = Self::new(self.width, self.height, Rgba::WHITE);
+                flat.blit_over(self, 0, 0, 1.0);
+                let flat_rgba = RgbaImage::from_raw(flat.width, flat.height, flat.data)
+                    .ok_or_else(|| "Invalid flat buffer".to_string())?;
+                DynamicImage::ImageRgba8(flat_rgba)
+                    .to_rgb8()
+                    .save_with_format(path, ImageFormat::Jpeg)
+                    .map_err(|e| format!("JPEG save failed: {e}"))
+            }
+            "bmp" => {
+                let mut flat = Self::new(self.width, self.height, Rgba::WHITE);
+                flat.blit_over(self, 0, 0, 1.0);
+                let flat_rgba = RgbaImage::from_raw(flat.width, flat.height, flat.data)
+                    .ok_or_else(|| "Invalid flat buffer".to_string())?;
+                DynamicImage::ImageRgba8(flat_rgba)
+                    .to_rgb8()
+                    .save_with_format(path, ImageFormat::Bmp)
+                    .map_err(|e| format!("BMP save failed: {e}"))
+            }
+            "webp" => dyn_img
+                .save_with_format(path, ImageFormat::WebP)
+                .map_err(|e| format!("WebP save failed: {e}")),
+            "gif" => dyn_img
+                .save_with_format(path, ImageFormat::Gif)
+                .map_err(|e| format!("GIF save failed: {e}")),
+            "tif" | "tiff" => dyn_img
+                .save_with_format(path, ImageFormat::Tiff)
+                .map_err(|e| format!("TIFF save failed: {e}")),
+            "ico" => {
+                let scaled = if self.width > 256 || self.height > 256 {
+                    let s = 256.0 / self.width.max(self.height) as f32;
+                    let nw = (self.width as f32 * s).round().max(1.0) as u32;
+                    let nh = (self.height as f32 * s).round().max(1.0) as u32;
+                    self.scale(nw, nh, ResizeFilter::Bilinear)
+                } else {
+                    self.clone()
+                };
+                let ico_img = RgbaImage::from_raw(scaled.width, scaled.height, scaled.data)
+                    .ok_or_else(|| "Invalid ICO buffer".to_string())?;
+                DynamicImage::ImageRgba8(ico_img)
+                    .save_with_format(path, ImageFormat::Ico)
+                    .map_err(|e| format!("ICO save failed: {e}"))
+            }
+            _ => dyn_img
+                .save_with_format(path, ImageFormat::Png)
+                .map_err(|e| format!("PNG save failed: {e}")),
+        }
+    }
+}

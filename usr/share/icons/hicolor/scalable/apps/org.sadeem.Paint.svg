@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <defs>
+    <linearGradient id="paintBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#7a1c33"/>
+      <stop offset="54%" stop-color="#442646"/>
+      <stop offset="100%" stop-color="#0f4c5c"/>
+    </linearGradient>
+    <linearGradient id="paletteGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="100%" stop-color="#dfe6ee"/>
+    </linearGradient>
+    <linearGradient id="brushHandle" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#9f2442"/>
+      <stop offset="100%" stop-color="#5a1324"/>
+    </linearGradient>
+    <linearGradient id="brushTip" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#2dd4bf"/>
+      <stop offset="100%" stop-color="#0f766e"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Main Sadeem Squircle Container -->
+  <rect x="8" y="8" width="112" height="112" rx="26" fill="url(#paintBg)" stroke="#e2e8f0" stroke-opacity="0.45" stroke-width="2"/>
+
+  <!-- Subtle Artistic Palette Silhouette -->
+  <path d="M62 28 C40 28, 24 44, 24 64 C24 85, 41 99, 63 99 C70 99, 75 94, 75 88 C75 85, 74 82, 72 80 C70 78, 71 74, 75 74 L84 74 C96 74, 104 65, 104 54 C104 38, 85 28, 62 28 Z"
+        fill="url(#paletteGrad)" fill-opacity="0.95"/>
+
+  <!-- Thumb Hole -->
+  <circle cx="84" cy="58" r="6.5" fill="#2c243b" fill-opacity="0.88"/>
+
+  <!-- Calm Curated Color Wells -->
+  <circle cx="44" cy="52" r="6.5" fill="#7a1c33"/>
+  <circle cx="58" cy="40" r="6.0" fill="#e67e22"/>
+  <circle cx="75" cy="41" r="5.8" fill="#14b8a6"/>
+  <circle cx="40" cy="70" r="6.0" fill="#3b82f6"/>
+  <circle cx="55" cy="83" r="5.8" fill="#eab308"/>
+
+  <!-- Sleek Angled Paintbrush -->
+  <g transform="rotate(-38 78 68)">
+    <!-- Handle -->
+    <rect x="74" y="24" width="9" height="44" rx="4.5" fill="url(#brushHandle)" stroke="#ffffff" stroke-opacity="0.55" stroke-width="1.2"/>
+    <!-- Metallic Ferrule -->
+    <rect x="73.5" y="66" width="10" height="9" rx="2" fill="#cbd5e1"/>
+    <!-- Bristle Tip -->
+    <path d="M74 75 L83 75 C84 85, 81 94, 76 99 C72 93, 72 84, 74 75 Z" fill="url(#brushTip)"/>
+  </g>
+</svg>

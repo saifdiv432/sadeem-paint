@@ -1,0 +1,6 @@
+/target/
+/dist/
+*.rpm
+*.tar.gz
+.DS_Store
+*~

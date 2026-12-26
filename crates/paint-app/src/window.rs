@@ -1,0 +1,2975 @@
+//! Main Libadwaita v2 Multi-Tab Photoshop-Lite Studio Window for Sadeem Paint.
+
+use crate::canvas::{build_canvas_widget, CanvasCallbacks};
+use crate::dialogs::{
+    run_ai_magic_erase, run_ai_smart_select_click, show_adjustment_dialog, show_ai_bg_dialog,
+    show_ai_bokeh_dialog, show_ai_upscale_dialog, show_layer_fx_dialog,
+    show_original_protected_dialog, show_resize_skew_dialog,
+};
+use crate::i18n::{is_rtl, tr, StrKey};
+use crate::icons::{
+    self, shape_preview_svg, svg_icon, ICON_ADJUSTMENT, ICON_AI_STUDIO, ICON_BLUR_DROP, ICON_BRUSH,
+    ICON_CROP, ICON_DESELECT, ICON_ERASER, ICON_EYEDROPPER, ICON_FILL, ICON_FX, ICON_GRADIENT,
+    ICON_LOCK, ICON_MAGIC_ERASER, ICON_MAGIC_WAND, ICON_MASK, ICON_MOVE, ICON_SELECT_LASSO,
+    ICON_SELECT_RECT, ICON_SHAPES, ICON_SMART_SELECT, ICON_STEP_STAMP, ICON_TEXT, ICON_UNLOCK,
+    ICON_ZOOM,
+};
+use crate::state::{AppState, CropAspect, Tool};
+use gtk4::gdk;
+use gtk4::gio;
+use gtk4::glib;
+use gtk4::prelude::*;
+use gtk4::{
+    Align, Box as GtkBox, Button, CheckButton, ColorDialog, ColorDialogButton, DrawingArea,
+    DropDown, DropTarget, Entry, EventControllerKey, FileDialog, FileFilter, FlowBox, Grid, Image,
+    Label, MenuButton, Orientation, PolicyType, Popover, Scale, ScrolledWindow, SelectionMode,
+    Separator, SpinButton, StringList, ToggleButton, Widget,
+};
+use libadwaita as adw;
+use libadwaita::prelude::*;
+use sadeem_paint_core::brush::{BlurMode, BrushKind};
+use sadeem_paint_core::buffer::{PixelBuffer, ResizeFilter};
+use sadeem_paint_core::color::{Rgba, DEFAULT_PALETTE};
+use sadeem_paint_core::fill::GradientKind;
+use sadeem_paint_core::layer::{BlendMode, LayerKind};
+use sadeem_paint_core::shapes::{FillStyle, OutlineStyle, ShapeKind};
+use sadeem_paint_core::Document;
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::rc::Rc;
+
+struct TabDoc {
+    state: Rc<RefCell<AppState>>,
+    canvas: DrawingArea,
+    page: adw::TabPage,
+}
+
+fn rgba_to_gdk(c: Rgba) -> gdk::RGBA {
+    gdk::RGBA::new(
+        c.r as f32 / 255.0,
+        c.g as f32 / 255.0,
+        c.b as f32 / 255.0,
+        c.a as f32 / 255.0,
+    )
+}
+
+fn gdk_to_rgba(c: gdk::RGBA) -> Rgba {
+    Rgba::new(
+        (c.red() * 255.0).round().clamp(0.0, 255.0) as u8,
+        (c.green() * 255.0).round().clamp(0.0, 255.0) as u8,
+        (c.blue() * 255.0).round().clamp(0.0, 255.0) as u8,
+        (c.alpha() * 255.0).round().clamp(0.0, 255.0) as u8,
+    )
+}
+
+fn make_thumbnail_image(buf: &PixelBuffer, size: i32) -> Image {
+    let scaled = buf.scale(size as u32, size as u32, ResizeFilter::Bilinear);
+    let img = Image::new();
+    img.set_pixel_size(size);
+    if let Ok(png) = scaled.to_png_bytes() {
+        let bytes = glib::Bytes::from_owned(png);
+        if let Ok(tex) = gdk::Texture::from_bytes(&bytes) {
+            img.set_paintable(Some(&tex));
+        }
+    }
+    img
+}
+
+fn brush_name(k: BrushKind) -> &'static str {
+    match k {
+        BrushKind::Pencil => tr(StrKey::BrushPencil),
+        BrushKind::Brush => tr(StrKey::BrushSoft),
+        BrushKind::Calligraphy1 => tr(StrKey::BrushCalligraphy1),
+        BrushKind::Calligraphy2 => tr(StrKey::BrushCalligraphy2),
+        BrushKind::Airbrush => tr(StrKey::BrushAirbrush),
+        BrushKind::Oil => tr(StrKey::BrushOil),
+        BrushKind::Crayon => tr(StrKey::BrushCrayon),
+        BrushKind::Marker => tr(StrKey::BrushMarker),
+        BrushKind::Watercolor => tr(StrKey::BrushWatercolor),
+        BrushKind::Highlighter => tr(StrKey::BrushHighlighter),
+        BrushKind::Eraser => tr(StrKey::ToolEraser),
+        BrushKind::BlurPixelate => tr(StrKey::ToolBlurBrush),
+    }
+}
+
+const SELECTABLE_BRUSHES: &[BrushKind] = &[
+    BrushKind::Brush,
+    BrushKind::Pencil,
+    BrushKind::Calligraphy1,
+    BrushKind::Calligraphy2,
+    BrushKind::Airbrush,
+    BrushKind::Oil,
+    BrushKind::Crayon,
+    BrushKind::Marker,
+    BrushKind::Watercolor,
+    BrushKind::Highlighter,
+];
+
+fn shape_name(s: ShapeKind) -> &'static str {
+    match s {
+        ShapeKind::Line => tr(StrKey::ShapeLine),
+        ShapeKind::Curve => tr(StrKey::ShapeCurve),
+        ShapeKind::Rectangle => tr(StrKey::ShapeRect),
+        ShapeKind::RoundedRect => tr(StrKey::ShapeRoundedRect),
+        ShapeKind::Ellipse => tr(StrKey::ShapeEllipse),
+        ShapeKind::Triangle => tr(StrKey::ShapeTriangle),
+        ShapeKind::RightTriangle => tr(StrKey::ShapeRightTriangle),
+        ShapeKind::Diamond => tr(StrKey::ShapeDiamond),
+        ShapeKind::Pentagon => tr(StrKey::ShapePentagon),
+        ShapeKind::Hexagon => tr(StrKey::ShapeHexagon),
+        ShapeKind::ArrowRight => tr(StrKey::ShapeArrowRight),
+        ShapeKind::ArrowLeft => tr(StrKey::ShapeArrowLeft),
+        ShapeKind::ArrowUp => tr(StrKey::ShapeArrowUp),
+        ShapeKind::ArrowDown => tr(StrKey::ShapeArrowDown),
+        ShapeKind::Star4 => tr(StrKey::ShapeStar4),
+        ShapeKind::Star5 => tr(StrKey::ShapeStar5),
+        ShapeKind::Star6 => tr(StrKey::ShapeStar6),
+        ShapeKind::CalloutRect => tr(StrKey::ShapeCalloutRect),
+        ShapeKind::CalloutOval => tr(StrKey::ShapeCalloutOval),
+        ShapeKind::Heart => tr(StrKey::ShapeHeart),
+        ShapeKind::Lightning => tr(StrKey::ShapeLightning),
+        ShapeKind::Polygon => tr(StrKey::ShapePolygon),
+    }
+}
+
+fn blend_name(m: BlendMode) -> &'static str {
+    match m {
+        BlendMode::Normal => tr(StrKey::BlendNormal),
+        BlendMode::Multiply => tr(StrKey::BlendMultiply),
+        BlendMode::Screen => tr(StrKey::BlendScreen),
+        BlendMode::Overlay => tr(StrKey::BlendOverlay),
+        BlendMode::Darken => tr(StrKey::BlendDarken),
+        BlendMode::Lighten => tr(StrKey::BlendLighten),
+    }
+}
+
+fn collect_system_fonts() -> Vec<String> {
+    let mut preferred = vec![
+        "Sans".to_string(),
+        "Serif".to_string(),
+        "Monospace".to_string(),
+        "Noto Sans Arabic".to_string(),
+        "Noto Naskh Arabic".to_string(),
+        "Amiri".to_string(),
+        "Cairo".to_string(),
+    ];
+    let fm = pangocairo::FontMap::default();
+    let mut others: Vec<String> = fm
+        .list_families()
+        .into_iter()
+        .map(|f| f.name().to_string())
+        .collect();
+    others.sort();
+    others.dedup();
+    for f in others {
+        if !preferred.iter().any(|p| p.eq_ignore_ascii_case(&f)) {
+            preferred.push(f);
+        }
+        if preferred.len() >= 60 {
+            break;
+        }
+    }
+    preferred
+}
+
+pub fn build_main_window(
+    app: &adw::Application,
+    initial_file: Option<PathBuf>,
+) -> adw::ApplicationWindow {
+    if is_rtl() {
+        Widget::set_default_direction(gtk4::TextDirection::Rtl);
+    } else {
+        Widget::set_default_direction(gtk4::TextDirection::Ltr);
+    }
+
+    let window = adw::ApplicationWindow::builder()
+        .application(app)
+        .title(tr(StrKey::AppTitle))
+        .default_width(1220)
+        .default_height(780)
+        .build();
+    window.set_size_request(760, 520);
+
+    let toast_overlay = adw::ToastOverlay::new();
+    let root_box = GtkBox::new(Orientation::Vertical, 0);
+
+    // ---- Header Bar ----
+    let header = adw::HeaderBar::new();
+    let title_widget = adw::WindowTitle::new(tr(StrKey::AppTitle), tr(StrKey::Untitled));
+    header.set_title_widget(Some(&title_widget));
+
+    let btn_new = Button::from_icon_name("document-new-symbolic");
+    btn_new.set_tooltip_text(Some(tr(StrKey::NewTab)));
+    let btn_open = Button::from_icon_name("document-open-symbolic");
+    btn_open.set_tooltip_text(Some(tr(StrKey::Open)));
+    let btn_insert_layer = Button::from_icon_name("insert-image-symbolic");
+    btn_insert_layer.set_tooltip_text(Some(tr(StrKey::ImportLayer)));
+    let btn_undo = Button::from_icon_name("edit-undo-symbolic");
+    btn_undo.set_tooltip_text(Some(tr(StrKey::Undo)));
+    let btn_redo = Button::from_icon_name("edit-redo-symbolic");
+    btn_redo.set_tooltip_text(Some(tr(StrKey::Redo)));
+
+    header.pack_start(&btn_new);
+    header.pack_start(&btn_open);
+    header.pack_start(&btn_insert_layer);
+    header.pack_start(&Separator::new(Orientation::Vertical));
+    header.pack_start(&btn_undo);
+    header.pack_start(&btn_redo);
+
+    let btn_save = Button::with_label(tr(StrKey::Save));
+    btn_save.add_css_class("sadeem-primary-btn");
+
+    let btn_layers_toggle = ToggleButton::new();
+    btn_layers_toggle.set_icon_name("sidebar-show-right-symbolic");
+    btn_layers_toggle.set_tooltip_text(Some(tr(StrKey::Layers)));
+    btn_layers_toggle.set_active(true);
+
+    // Primary Menu
+    let menu = gio::Menu::new();
+    let sec_file = gio::Menu::new();
+    sec_file.append(Some(tr(StrKey::SaveAs)), Some("win.save-as"));
+    sec_file.append(Some(tr(StrKey::ImportLayer)), Some("win.import-layer"));
+    menu.append_section(None, &sec_file);
+
+    let sec_edit = gio::Menu::new();
+    sec_edit.append(Some(tr(StrKey::SelectAll)), Some("win.select-all"));
+    sec_edit.append(Some(tr(StrKey::Deselect)), Some("win.deselect"));
+    sec_edit.append(Some(tr(StrKey::InvertSelection)), Some("win.invert-sel"));
+    sec_edit.append(Some(tr(StrKey::ResizeAndSkew)), Some("win.resize-skew"));
+    sec_edit.append(Some(tr(StrKey::Rotate180)), Some("win.rotate-180"));
+    menu.append_section(None, &sec_edit);
+
+    let sec_fx = gio::Menu::new();
+    sec_fx.append(Some(tr(StrKey::AddAdjustmentLayer)), Some("win.add-adj-layer"));
+    sec_fx.append(Some(tr(StrKey::LayerEffects)), Some("win.layer-fx"));
+    sec_fx.append(Some(tr(StrKey::RemoveBackground)), Some("win.remove-bg"));
+    sec_fx.append(Some(tr(StrKey::ToolMagicEraser)), Some("win.ai-magic-erase"));
+    sec_fx.append(Some(tr(StrKey::AiUpscaleTitle)), Some("win.ai-upscale"));
+    sec_fx.append(Some(tr(StrKey::AiBokehTitle)), Some("win.ai-bokeh"));
+    sec_fx.append(Some(tr(StrKey::ToolSmartSelect)), Some("win.ai-smart-select"));
+    sec_fx.append(Some(tr(StrKey::GaussianBlur)), Some("win.fx-blur"));
+    sec_fx.append(Some(tr(StrKey::Sharpen)), Some("win.fx-sharpen"));
+    sec_fx.append(Some(tr(StrKey::InvertColors)), Some("win.fx-invert"));
+    sec_fx.append(Some(tr(StrKey::Grayscale)), Some("win.fx-gray"));
+    sec_fx.append(Some(tr(StrKey::Sepia)), Some("win.fx-sepia"));
+    menu.append_section(Some(tr(StrKey::Filters)), &sec_fx);
+
+    let sec_view = gio::Menu::new();
+    sec_view.append(Some(tr(StrKey::ShowRulers)), Some("win.toggle-rulers"));
+    sec_view.append(Some(tr(StrKey::ShowGrid)), Some("win.toggle-grid"));
+    sec_view.append(Some(tr(StrKey::FitWindow)), Some("win.fit-window"));
+    menu.append_section(Some(tr(StrKey::View)), &sec_view);
+
+    let sec_about = gio::Menu::new();
+    sec_about.append(Some(tr(StrKey::About)), Some("win.about"));
+    menu.append_section(None, &sec_about);
+
+    let menu_btn = MenuButton::builder()
+        .icon_name("open-menu-symbolic")
+        .menu_model(&menu)
+        .build();
+
+    header.pack_end(&menu_btn);
+    header.pack_end(&btn_layers_toggle);
+    header.pack_end(&btn_save);
+    root_box.append(&header);
+
+    // ---- Multi-Tab Bar (`AdwTabView` + `AdwTabBar`) ----
+    let tab_view = adw::TabView::new();
+    let tab_bar = adw::TabBar::new();
+    tab_bar.set_view(Some(&tab_view));
+    tab_bar.set_autohide(false);
+    root_box.append(&tab_bar);
+
+    // ---- Responsive Scrollable Contextual Property Bar (never forces wide min window!) ----
+    let context_bar = GtkBox::new(Orientation::Horizontal, 8);
+    context_bar.add_css_class("sadeem-context-bar");
+
+    // 1. Brush picker
+    let brush_labels: Vec<&str> = SELECTABLE_BRUSHES.iter().map(|&b| brush_name(b)).collect();
+    let brush_dd = DropDown::new(Some(StringList::new(&brush_labels)), gtk4::Expression::NONE);
+
+    // 2. Blur brush modes + strength
+    let blur_mode_dd = DropDown::new(
+        Some(StringList::new(&[
+            tr(StrKey::BlurGaussian),
+            tr(StrKey::BlurPixelate),
+            tr(StrKey::BlurSmudge),
+        ])),
+        gtk4::Expression::NONE,
+    );
+    let lbl_blur_str = Label::new(Some(tr(StrKey::Strength)));
+    let scale_blur_str = Scale::with_range(Orientation::Horizontal, 10.0, 100.0, 5.0);
+    scale_blur_str.set_value(65.0);
+    scale_blur_str.set_size_request(84, -1);
+
+    // 3. Visual Shapes Picker Popover (all 22 shapes with crisp SVG icons!) + Outline/Fill/Both + Thickness + Commit
+    let shapes_popover = Popover::new();
+    let shapes_grid = Grid::new();
+    shapes_grid.set_row_spacing(4);
+    shapes_grid.set_column_spacing(4);
+    shapes_grid.set_margin_top(8);
+    shapes_grid.set_margin_bottom(8);
+    shapes_grid.set_margin_start(8);
+    shapes_grid.set_margin_end(8);
+    let mut shape_tile_btns: Vec<(ShapeKind, Button)> = Vec::new();
+    for (i, &sk) in ShapeKind::ALL.iter().enumerate() {
+        let b = Button::new();
+        b.set_child(Some(&svg_icon(shape_preview_svg(sk), 18)));
+        b.set_tooltip_text(Some(shape_name(sk)));
+        b.add_css_class("flat");
+        b.add_css_class("sadeem-shape-tile");
+        shapes_grid.attach(&b, (i % 6) as i32, (i / 6) as i32, 1, 1);
+        shape_tile_btns.push((sk, b));
+    }
+    shapes_popover.set_child(Some(&shapes_grid));
+    let shape_picker_btn = MenuButton::builder()
+        .label(shape_name(ShapeKind::Rectangle))
+        .popover(&shapes_popover)
+        .build();
+    shape_picker_btn.add_css_class("sadeem-pill-btn");
+
+    // Outline / Filled / Outline+Fill mode dropdown (crystal clear!)
+    let shape_mode_dd = DropDown::new(
+        Some(StringList::new(&[
+            tr(StrKey::ShapeOutlineOnly),
+            tr(StrKey::ShapeFillOnly),
+            tr(StrKey::ShapeBoth),
+        ])),
+        gtk4::Expression::NONE,
+    );
+    let outline_style_dd = DropDown::new(
+        Some(StringList::new(&[
+            tr(StrKey::OutlineSolid),
+            tr(StrKey::OutlineDashed),
+            tr(StrKey::OutlineDotted),
+        ])),
+        gtk4::Expression::NONE,
+    );
+    let btn_commit_shape = Button::with_label(tr(StrKey::CommitShape));
+    btn_commit_shape.add_css_class("sadeem-primary-btn");
+
+    // 4. Size, Opacity, Tolerance
+    let lbl_size = Label::new(Some(tr(StrKey::Size)));
+    let spin_size = SpinButton::with_range(1.0, 200.0, 1.0);
+    spin_size.set_value(8.0);
+    spin_size.set_width_chars(3);
+
+    let lbl_op = Label::new(Some(tr(StrKey::Opacity)));
+    let scale_op = Scale::with_range(Orientation::Horizontal, 5.0, 100.0, 1.0);
+    scale_op.set_value(100.0);
+    scale_op.set_size_request(82, -1);
+
+    let lbl_tol = Label::new(Some(tr(StrKey::Tolerance)));
+    let spin_tol = SpinButton::with_range(0.0, 180.0, 2.0);
+    spin_tol.set_value(28.0);
+    spin_tol.set_width_chars(3);
+
+    // 5. Gradient
+    let grad_dd = DropDown::new(
+        Some(StringList::new(&[tr(StrKey::GradientLinear), tr(StrKey::GradientRadial)])),
+        gtk4::Expression::NONE,
+    );
+
+    // 6. Selection & Crop controls
+    let chk_trans_sel = CheckButton::with_label(tr(StrKey::TransparentSelection));
+    let crop_aspect_dd = DropDown::new(
+        Some(StringList::new(&[
+            tr(StrKey::CropFree),
+            tr(StrKey::CropSquare),
+            "16:9",
+            "4:3",
+        ])),
+        gtk4::Expression::NONE,
+    );
+    let btn_apply_crop = Button::with_label(tr(StrKey::ApplyCrop));
+    btn_apply_crop.add_css_class("sadeem-primary-btn");
+
+    // 7. Step counter reset
+    let btn_reset_step = Button::with_label(tr(StrKey::ResetCounter));
+    btn_reset_step.add_css_class("sadeem-pill-btn");
+
+    // 8. Live Text inline bar (real system fonts + instant focus!)
+    let text_box = GtkBox::new(Orientation::Horizontal, 6);
+    let text_entry = Entry::new();
+    text_entry.set_placeholder_text(Some(tr(StrKey::TextPlaceholder)));
+    text_entry.set_width_chars(20);
+    let system_fonts = Rc::new(collect_system_fonts());
+    let font_refs: Vec<&str> = system_fonts.iter().map(|s| s.as_str()).collect();
+    let font_dd = DropDown::new(Some(StringList::new(&font_refs)), gtk4::Expression::NONE);
+    let spin_font_size = SpinButton::with_range(8.0, 240.0, 2.0);
+    spin_font_size.set_value(32.0);
+    spin_font_size.set_width_chars(3);
+    let tgl_bold = ToggleButton::with_label("B");
+    tgl_bold.set_tooltip_text(Some(tr(StrKey::Bold)));
+    let tgl_italic = ToggleButton::with_label("I");
+    tgl_italic.set_tooltip_text(Some(tr(StrKey::Italic)));
+    let tgl_underline = ToggleButton::with_label("U");
+    tgl_underline.set_tooltip_text(Some(tr(StrKey::Underline)));
+    let chk_text_bg = CheckButton::with_label(tr(StrKey::TextOpaqueBg));
+    let btn_place_text = Button::with_label(tr(StrKey::TextApply));
+    btn_place_text.add_css_class("sadeem-primary-btn");
+    text_box.append(&text_entry);
+    text_box.append(&font_dd);
+    text_box.append(&spin_font_size);
+    text_box.append(&tgl_bold);
+    text_box.append(&tgl_italic);
+    text_box.append(&tgl_underline);
+    text_box.append(&chk_text_bg);
+    text_box.append(&btn_place_text);
+
+    // 9. AI Magic Eraser & Smart Select contextual controls
+    let btn_ai_erase_apply = Button::with_label(tr(StrKey::AiMagicEraseApply));
+    btn_ai_erase_apply.add_css_class("sadeem-primary-btn");
+    let btn_ai_erase_clear = Button::with_label(tr(StrKey::AiMagicEraseClear));
+    btn_ai_erase_clear.add_css_class("sadeem-pill-btn");
+    let lbl_ai_hint = Label::new(Some(tr(StrKey::AiMagicEraseHint)));
+    lbl_ai_hint.add_css_class("dim-label");
+
+    // Trailing quick transform + AI Studio Menu + 1-click Remove Background
+    let ctx_spacer = GtkBox::new(Orientation::Horizontal, 0);
+    ctx_spacer.set_hexpand(true);
+    let btn_rot_ccw = Button::from_icon_name("object-rotate-left-symbolic");
+    btn_rot_ccw.set_tooltip_text(Some(tr(StrKey::RotateCCW)));
+    let btn_rot_cw = Button::from_icon_name("object-rotate-right-symbolic");
+    btn_rot_cw.set_tooltip_text(Some(tr(StrKey::RotateCW)));
+    let btn_flip_h = Button::from_icon_name("object-flip-horizontal-symbolic");
+    btn_flip_h.set_tooltip_text(Some(tr(StrKey::FlipH)));
+    let btn_flip_v = Button::from_icon_name("object-flip-vertical-symbolic");
+    btn_flip_v.set_tooltip_text(Some(tr(StrKey::FlipV)));
+    let btn_rm_bg = Button::with_label(tr(StrKey::RemoveBackground));
+    btn_rm_bg.add_css_class("sadeem-pill-btn");
+
+    let ai_studio_menu = gio::Menu::new();
+    ai_studio_menu.append(Some(tr(StrKey::RemoveBackground)), Some("win.remove-bg"));
+    ai_studio_menu.append(Some(tr(StrKey::ToolMagicEraser)), Some("win.ai-magic-erase"));
+    ai_studio_menu.append(Some(tr(StrKey::AiUpscaleTitle)), Some("win.ai-upscale"));
+    ai_studio_menu.append(Some(tr(StrKey::AiBokehTitle)), Some("win.ai-bokeh"));
+    ai_studio_menu.append(Some(tr(StrKey::ToolSmartSelect)), Some("win.ai-smart-select"));
+    let ai_studio_inner = GtkBox::new(Orientation::Horizontal, 5);
+    ai_studio_inner.append(&Image::from_icon_name(ICON_AI_STUDIO));
+    ai_studio_inner.append(&Label::new(Some(tr(StrKey::AiStudioMenu))));
+    let btn_ai_studio = MenuButton::builder()
+        .menu_model(&ai_studio_menu)
+        .child(&ai_studio_inner)
+        .build();
+    btn_ai_studio.add_css_class("sadeem-pill-btn");
+
+    for w in [
+        brush_dd.upcast_ref::<Widget>(),
+        blur_mode_dd.upcast_ref(),
+        lbl_blur_str.upcast_ref(),
+        scale_blur_str.upcast_ref(),
+        shape_picker_btn.upcast_ref(),
+        shape_mode_dd.upcast_ref(),
+        outline_style_dd.upcast_ref(),
+        btn_commit_shape.upcast_ref(),
+        lbl_size.upcast_ref(),
+        spin_size.upcast_ref(),
+        lbl_op.upcast_ref(),
+        scale_op.upcast_ref(),
+        lbl_tol.upcast_ref(),
+        spin_tol.upcast_ref(),
+        grad_dd.upcast_ref(),
+        chk_trans_sel.upcast_ref(),
+        crop_aspect_dd.upcast_ref(),
+        btn_apply_crop.upcast_ref(),
+        btn_reset_step.upcast_ref(),
+        btn_ai_erase_apply.upcast_ref(),
+        btn_ai_erase_clear.upcast_ref(),
+        lbl_ai_hint.upcast_ref(),
+        text_box.upcast_ref(),
+        ctx_spacer.upcast_ref(),
+        btn_rot_ccw.upcast_ref(),
+        btn_rot_cw.upcast_ref(),
+        btn_flip_h.upcast_ref(),
+        btn_flip_v.upcast_ref(),
+        btn_rm_bg.upcast_ref(),
+        btn_ai_studio.upcast_ref(),
+    ] {
+        context_bar.append(w);
+    }
+
+    let context_scroll = ScrolledWindow::builder()
+        .hscrollbar_policy(PolicyType::Automatic)
+        .vscrollbar_policy(PolicyType::Never)
+        .propagate_natural_width(false)
+        .propagate_natural_height(true)
+        .child(&context_bar)
+        .build();
+    root_box.append(&context_scroll);
+
+    // ---- Prominent Selection & Mask Editing Action Banner ----
+    let sel_banner = GtkBox::new(Orientation::Horizontal, 8);
+    sel_banner.add_css_class("sadeem-selection-banner");
+    sel_banner.set_visible(false);
+    let lbl_banner_info = Label::new(Some(tr(StrKey::SelectionActive)));
+    lbl_banner_info.add_css_class("caption-heading");
+    let btn_deselect = Button::new();
+    let desel_inner = GtkBox::new(Orientation::Horizontal, 5);
+    desel_inner.append(&Image::from_icon_name(ICON_DESELECT));
+    desel_inner.append(&Label::new(Some(tr(StrKey::Deselect))));
+    btn_deselect.set_child(Some(&desel_inner));
+    btn_deselect.add_css_class("sadeem-primary-btn");
+    let btn_sel_invert = Button::with_label(tr(StrKey::InvertSelection));
+    btn_sel_invert.add_css_class("sadeem-pill-btn");
+    let btn_sel_mask = Button::with_label(tr(StrKey::AddMaskFromSelection));
+    btn_sel_mask.add_css_class("sadeem-pill-btn");
+    let btn_sel_to_layer = Button::with_label(tr(StrKey::CopyToNewLayer));
+    btn_sel_to_layer.add_css_class("sadeem-pill-btn");
+    let btn_sel_crop = Button::with_label(tr(StrKey::Crop));
+    btn_sel_crop.add_css_class("sadeem-pill-btn");
+    let btn_sel_ai_erase = Button::with_label(tr(StrKey::AiMagicEraseApply));
+    btn_sel_ai_erase.add_css_class("sadeem-pill-btn");
+
+    sel_banner.append(&lbl_banner_info);
+    sel_banner.append(&btn_deselect);
+    sel_banner.append(&btn_sel_invert);
+    sel_banner.append(&btn_sel_mask);
+    sel_banner.append(&btn_sel_to_layer);
+    sel_banner.append(&btn_sel_crop);
+    sel_banner.append(&btn_sel_ai_erase);
+    root_box.append(&sel_banner);
+
+    // ---- Main Workspace: Tool Rail | AdwOverlaySplitView(TabView + Layers Sidebar) ----
+    let workspace = GtkBox::new(Orientation::Horizontal, 0);
+    workspace.set_vexpand(true);
+
+    // Start Tool Rail with 14 Custom Crisp Symbolic SVG Icons!
+    let tool_rail = GtkBox::new(Orientation::Vertical, 6);
+    tool_rail.set_hexpand(false);
+    tool_rail.set_hexpand_set(true);
+    tool_rail.add_css_class("sadeem-tool-rail");
+
+    let tool_grid = Grid::new();
+    tool_grid.set_row_spacing(4);
+    tool_grid.set_column_spacing(4);
+
+    let tools_spec: &[(Tool, &str, StrKey)] = &[
+        (Tool::Move, ICON_MOVE, StrKey::ToolMove),
+        (Tool::SmartSelect, ICON_SMART_SELECT, StrKey::ToolSmartSelect),
+        (Tool::SelectRect, ICON_SELECT_RECT, StrKey::ToolSelectRect),
+        (Tool::SelectLasso, ICON_SELECT_LASSO, StrKey::ToolSelectLasso),
+        (Tool::MagicWand, ICON_MAGIC_WAND, StrKey::ToolMagicWand),
+        (Tool::Brush, ICON_BRUSH, StrKey::ToolBrush),
+        (Tool::Eraser, ICON_ERASER, StrKey::ToolEraser),
+        (Tool::MagicEraser, ICON_MAGIC_ERASER, StrKey::ToolMagicEraser),
+        (Tool::Fill, ICON_FILL, StrKey::ToolFill),
+        (Tool::Gradient, ICON_GRADIENT, StrKey::ToolGradient),
+        (Tool::Text, ICON_TEXT, StrKey::ToolText),
+        (Tool::Shape, ICON_SHAPES, StrKey::ToolShape),
+        (Tool::Eyedropper, ICON_EYEDROPPER, StrKey::ToolEyedropper),
+        (Tool::StepStamp, ICON_STEP_STAMP, StrKey::ToolStepStamp),
+        (Tool::BlurBrush, ICON_BLUR_DROP, StrKey::ToolBlurBrush),
+        (Tool::Crop, ICON_CROP, StrKey::ToolCrop),
+        (Tool::Zoom, ICON_ZOOM, StrKey::ToolZoom),
+    ];
+
+    let mut tool_buttons: Vec<(Tool, ToggleButton)> = Vec::new();
+    let mut group_head: Option<ToggleButton> = None;
+    for (idx, &(tool, icon_name, key)) in tools_spec.iter().enumerate() {
+        let tb = ToggleButton::new();
+        tb.set_icon_name(icon_name);
+        tb.set_tooltip_text(Some(tr(key)));
+        tb.add_css_class("sadeem-tool-btn");
+        if let Some(ref head) = group_head {
+            tb.set_group(Some(head));
+        } else {
+            group_head = Some(tb.clone());
+        }
+        if tool == Tool::Move {
+            tb.set_active(true);
+        }
+        tool_grid.attach(&tb, (idx % 2) as i32, (idx / 2) as i32, 1, 1);
+        tool_buttons.push((tool, tb));
+    }
+    let tool_buttons_rc = Rc::new(tool_buttons);
+    tool_rail.append(&tool_grid);
+    tool_rail.append(&Separator::new(Orientation::Horizontal));
+
+    // Color 1 / Color 2 + Swap + Compact 3-col Palette
+    let color_box = GtkBox::new(Orientation::Vertical, 4);
+    color_box.set_halign(Align::Center);
+    let cd1 = ColorDialog::new();
+    cd1.set_with_alpha(true);
+    let color1_btn = ColorDialogButton::new(Some(cd1));
+    color1_btn.set_rgba(&rgba_to_gdk(Rgba::BLACK));
+    color1_btn.set_tooltip_text(Some(tr(StrKey::Color1)));
+    color1_btn.add_css_class("sadeem-color-well-active");
+
+    let cd2 = ColorDialog::new();
+    cd2.set_with_alpha(true);
+    let color2_btn = ColorDialogButton::new(Some(cd2));
+    color2_btn.set_rgba(&rgba_to_gdk(Rgba::WHITE));
+    color2_btn.set_tooltip_text(Some(tr(StrKey::Color2)));
+
+    let btn_swap = Button::from_icon_name("object-flip-horizontal-symbolic");
+    btn_swap.set_tooltip_text(Some(tr(StrKey::SwapColors)));
+    btn_swap.add_css_class("flat");
+
+    color_box.append(&color1_btn);
+    color_box.append(&color2_btn);
+    color_box.append(&btn_swap);
+    tool_rail.append(&color_box);
+
+    let pal_flow = FlowBox::new();
+    pal_flow.set_max_children_per_line(3);
+    pal_flow.set_min_children_per_line(3);
+    pal_flow.set_selection_mode(SelectionMode::None);
+    pal_flow.set_row_spacing(2);
+    pal_flow.set_column_spacing(2);
+    pal_flow.set_halign(Align::Center);
+
+    let mut swatch_buttons: Vec<(Rgba, Button)> = Vec::new();
+    for &swatch_col in DEFAULT_PALETTE {
+        let sb = Button::new();
+        sb.add_css_class("sadeem-swatch-btn");
+        sb.set_tooltip_text(Some(&swatch_col.to_hex()));
+        let css = gtk4::CssProvider::new();
+        css.load_from_string(&format!(
+            "button {{ background-image: none; background-color: {}; }}",
+            swatch_col.to_hex()
+        ));
+        #[allow(deprecated)]
+        sb.style_context()
+            .add_provider(&css, gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION);
+        pal_flow.append(&sb);
+        swatch_buttons.push((swatch_col, sb));
+    }
+    let pal_scroll = ScrolledWindow::builder()
+        .hscrollbar_policy(PolicyType::Never)
+        .vexpand(true)
+        .child(&pal_flow)
+        .build();
+    tool_rail.append(&pal_scroll);
+
+    // ---- Photoshop-Style Layers Panel inside AdwOverlaySplitView (NEVER bloats or jumps!) ----
+    let layers_panel = GtkBox::new(Orientation::Vertical, 6);
+    layers_panel.add_css_class("sadeem-layers-panel");
+
+    let layers_hdr = GtkBox::new(Orientation::Horizontal, 2);
+    layers_hdr.set_margin_start(10);
+    layers_hdr.set_margin_end(6);
+    layers_hdr.set_margin_top(8);
+    let layers_lbl = Label::new(Some(tr(StrKey::Layers)));
+    layers_lbl.add_css_class("heading");
+    layers_lbl.set_hexpand(true);
+    layers_lbl.set_xalign(0.0);
+    let btn_add_layer = Button::from_icon_name("list-add-symbolic");
+    btn_add_layer.set_tooltip_text(Some(tr(StrKey::AddLayer)));
+    btn_add_layer.add_css_class("flat");
+    let btn_add_adj = Button::from_icon_name(ICON_ADJUSTMENT);
+    btn_add_adj.set_tooltip_text(Some(tr(StrKey::AddAdjustmentLayer)));
+    btn_add_adj.add_css_class("flat");
+    let btn_add_mask = Button::from_icon_name(ICON_MASK);
+    btn_add_mask.set_tooltip_text(Some(tr(StrKey::AddMask)));
+    btn_add_mask.add_css_class("flat");
+    let btn_fx = Button::from_icon_name(ICON_FX);
+    btn_fx.set_tooltip_text(Some(tr(StrKey::LayerEffects)));
+    btn_fx.add_css_class("flat");
+    layers_hdr.append(&layers_lbl);
+    layers_hdr.append(&btn_add_layer);
+    layers_hdr.append(&btn_add_adj);
+    layers_hdr.append(&btn_add_mask);
+    layers_hdr.append(&btn_fx);
+    layers_panel.append(&layers_hdr);
+
+    // Active Layer Blend + Opacity
+    let layer_ctrl_box = GtkBox::new(Orientation::Vertical, 4);
+    layer_ctrl_box.set_margin_start(10);
+    layer_ctrl_box.set_margin_end(10);
+    let blend_row = GtkBox::new(Orientation::Horizontal, 6);
+    blend_row.append(&Label::new(Some(tr(StrKey::BlendMode))));
+    let blend_labels: Vec<&str> = BlendMode::ALL.iter().map(|&m| blend_name(m)).collect();
+    let blend_dd = DropDown::new(Some(StringList::new(&blend_labels)), gtk4::Expression::NONE);
+    blend_dd.set_hexpand(true);
+    blend_row.append(&blend_dd);
+
+    let lop_row = GtkBox::new(Orientation::Horizontal, 6);
+    lop_row.append(&Label::new(Some(tr(StrKey::Opacity))));
+    let layer_op_scale = Scale::with_range(Orientation::Horizontal, 0.0, 100.0, 1.0);
+    layer_op_scale.set_value(100.0);
+    layer_op_scale.set_hexpand(true);
+    lop_row.append(&layer_op_scale);
+
+    // Mask hint label (visible when painting on mask!)
+    let lbl_mask_hint = Label::new(Some(tr(StrKey::EditingMaskHint)));
+    lbl_mask_hint.add_css_class("caption");
+    lbl_mask_hint.add_css_class("accent");
+    lbl_mask_hint.set_wrap(true);
+    lbl_mask_hint.set_xalign(0.0);
+    lbl_mask_hint.set_visible(false);
+
+    layer_ctrl_box.append(&blend_row);
+    layer_ctrl_box.append(&lop_row);
+    layer_ctrl_box.append(&lbl_mask_hint);
+    layers_panel.append(&layer_ctrl_box);
+    layers_panel.append(&Separator::new(Orientation::Horizontal));
+
+    let layers_list_box = GtkBox::new(Orientation::Vertical, 2);
+    let layers_scroll = ScrolledWindow::builder()
+        .hscrollbar_policy(PolicyType::Never)
+        .propagate_natural_width(false)
+        .vexpand(true)
+        .child(&layers_list_box)
+        .build();
+    layers_panel.append(&layers_scroll);
+
+    // Bottom layer toolbar (Duplicate / Up / Down / Merge / Flatten / Delete)
+    let layers_foot = GtkBox::new(Orientation::Horizontal, 2);
+    layers_foot.set_halign(Align::Center);
+    layers_foot.set_margin_bottom(6);
+    let btn_dup_layer = Button::from_icon_name("edit-copy-symbolic");
+    btn_dup_layer.set_tooltip_text(Some(tr(StrKey::DuplicateLayer)));
+    btn_dup_layer.add_css_class("flat");
+    let btn_l_up = Button::from_icon_name("go-up-symbolic");
+    btn_l_up.set_tooltip_text(Some(tr(StrKey::MoveLayerUp)));
+    btn_l_up.add_css_class("flat");
+    let btn_l_down = Button::from_icon_name("go-down-symbolic");
+    btn_l_down.set_tooltip_text(Some(tr(StrKey::MoveLayerDown)));
+    btn_l_down.add_css_class("flat");
+    let btn_l_merge = Button::from_icon_name("object-merge-symbolic");
+    btn_l_merge.set_tooltip_text(Some(tr(StrKey::MergeDown)));
+    btn_l_merge.add_css_class("flat");
+    let btn_l_flat = Button::from_icon_name("view-continuous-symbolic");
+    btn_l_flat.set_tooltip_text(Some(tr(StrKey::FlattenAll)));
+    btn_l_flat.add_css_class("flat");
+    let btn_del_layer = Button::from_icon_name("user-trash-symbolic");
+    btn_del_layer.set_tooltip_text(Some(tr(StrKey::DeleteLayer)));
+    btn_del_layer.add_css_class("flat");
+    for b in [&btn_dup_layer, &btn_l_up, &btn_l_down, &btn_l_merge, &btn_l_flat, &btn_del_layer] {
+        layers_foot.append(b);
+    }
+    layers_panel.append(&Separator::new(Orientation::Horizontal));
+    layers_panel.append(&layers_foot);
+
+    let split_view = adw::OverlaySplitView::new();
+    split_view.set_hexpand(true);
+    split_view.set_vexpand(true);
+    split_view.set_sidebar_position(gtk4::PackType::End);
+    split_view.set_min_sidebar_width(232.0);
+    split_view.set_max_sidebar_width(268.0);
+    split_view.set_show_sidebar(true);
+    split_view.set_content(Some(&tab_view));
+    split_view.set_sidebar(Some(&layers_panel));
+
+    workspace.append(&tool_rail);
+    workspace.append(&split_view);
+    root_box.append(&workspace);
+
+    // ---- Status Bar ----
+    let status_bar = GtkBox::new(Orientation::Horizontal, 12);
+    status_bar.add_css_class("sadeem-status-bar");
+    let lbl_cursor = Label::new(Some("0, 0 px"));
+    let lbl_dims = Label::new(Some("1280 × 720 px"));
+    let lbl_sel = Label::new(Some(""));
+    let st_spacer = GtkBox::new(Orientation::Horizontal, 0);
+    st_spacer.set_hexpand(true);
+    let lbl_zoom = Label::new(Some("100%"));
+    let zoom_scale = Scale::with_range(Orientation::Horizontal, 10.0, 800.0, 5.0);
+    zoom_scale.set_value(100.0);
+    zoom_scale.set_size_request(100, -1);
+    let btn_zoom_100 = Button::with_label(tr(StrKey::ResetZoom));
+    btn_zoom_100.add_css_class("flat");
+    let btn_zoom_fit = Button::with_label(tr(StrKey::FitWindow));
+    btn_zoom_fit.add_css_class("flat");
+
+    status_bar.append(&lbl_cursor);
+    status_bar.append(&Separator::new(Orientation::Vertical));
+    status_bar.append(&lbl_dims);
+    status_bar.append(&lbl_sel);
+    status_bar.append(&st_spacer);
+    status_bar.append(&btn_zoom_fit);
+    status_bar.append(&btn_zoom_100);
+    status_bar.append(&zoom_scale);
+    status_bar.append(&lbl_zoom);
+    root_box.append(&status_bar);
+
+    toast_overlay.set_child(Some(&root_box));
+    window.set_content(Some(&toast_overlay));
+
+    // ---- Multi-Tab Registry ----
+    let tabs: Rc<RefCell<HashMap<usize, TabDoc>>> = Rc::new(RefCell::new(HashMap::new()));
+    let active_tab = {
+        let tv = tab_view.clone();
+        let tb = tabs.clone();
+        Rc::new(move || -> Option<(Rc<RefCell<AppState>>, DrawingArea, adw::TabPage)> {
+            let page = tv.selected_page()?;
+            let key = page.as_ptr() as usize;
+            let map = tb.borrow();
+            let td = map.get(&key)?;
+            Some((td.state.clone(), td.canvas.clone(), td.page.clone()))
+        })
+    };
+
+    let syncing_ui = Rc::new(RefCell::new(false));
+    let sync_ui_slot: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
+    let call_sync = {
+        let slot = sync_ui_slot.clone();
+        Rc::new(move || {
+            if let Some(ref f) = *slot.borrow() {
+                f();
+            }
+        })
+    };
+
+    // Build real sync_ui closure
+    let sync_ui: Rc<dyn Fn()> = {
+        let get_tab = active_tab.clone();
+        let syncing = syncing_ui.clone();
+        let win_c = window.clone();
+        let title_w = title_widget.clone();
+        let b_undo = btn_undo.clone();
+        let b_redo = btn_redo.clone();
+        let c1_btn = color1_btn.clone();
+        let c2_btn = color2_btn.clone();
+        let l_cur = lbl_cursor.clone();
+        let l_dim = lbl_dims.clone();
+        let l_sel = lbl_sel.clone();
+        let l_zoom = lbl_zoom.clone();
+        let z_scale = zoom_scale.clone();
+        let l_box = layers_list_box.clone();
+        let lop_scale = layer_op_scale.clone();
+        let b_dd = blend_dd.clone();
+        let l_mask_hint = lbl_mask_hint.clone();
+        let brush_dd_c = brush_dd.clone();
+        let blur_mode_dd_c = blur_mode_dd.clone();
+        let lbl_blur_str_c = lbl_blur_str.clone();
+        let scale_blur_str_c = scale_blur_str.clone();
+        let shape_picker_c = shape_picker_btn.clone();
+        let shape_mode_c = shape_mode_dd.clone();
+        let outline_style_c = outline_style_dd.clone();
+        let btn_cs_c = btn_commit_shape.clone();
+        let lbl_sz_c = lbl_size.clone();
+        let spin_sz_c = spin_size.clone();
+        let lbl_op_c = lbl_op.clone();
+        let scale_op_c = scale_op.clone();
+        let lbl_tol_c = lbl_tol.clone();
+        let spin_tol_c = spin_tol.clone();
+        let grad_dd_c = grad_dd.clone();
+        let chk_ts_c = chk_trans_sel.clone();
+        let crop_dd_c = crop_aspect_dd.clone();
+        let btn_crop_c = btn_apply_crop.clone();
+        let btn_rs_c = btn_reset_step.clone();
+        let btn_me_apply_c = btn_ai_erase_apply.clone();
+        let btn_me_clear_c = btn_ai_erase_clear.clone();
+        let lbl_ai_hint_c = lbl_ai_hint.clone();
+        let text_box_c = text_box.clone();
+        let sel_banner_c = sel_banner.clone();
+        let call_sync_c = call_sync.clone();
+
+        Rc::new(move || {
+            if *syncing.borrow() {
+                return;
+            }
+            let Some((st_rc, canvas, page)) = get_tab() else {
+                return;
+            };
+            *syncing.borrow_mut() = true;
+            let st = st_rc.borrow();
+
+            let fname = st
+                .doc
+                .file_path
+                .as_ref()
+                .and_then(|p| p.file_name())
+                .and_then(|n| n.to_str())
+                .unwrap_or(tr(StrKey::Untitled));
+            let sub = if st.doc.dirty {
+                format!("{fname} •")
+            } else {
+                fname.to_string()
+            };
+            title_w.set_subtitle(&sub);
+            page.set_title(&sub);
+
+            b_undo.set_sensitive(st.doc.can_undo());
+            b_redo.set_sensitive(st.doc.can_redo());
+
+            c1_btn.set_rgba(&rgba_to_gdk(st.color1));
+            c2_btn.set_rgba(&rgba_to_gdk(st.color2));
+
+            if let Some((cx, cy)) = st.cursor_doc_pos {
+                l_cur.set_text(&format!("{cx}, {cy} px"));
+            }
+            if let Some((pw, ph)) = st.resize_preview {
+                l_dim.set_text(&format!("{pw} × {ph} px"));
+            } else {
+                l_dim.set_text(&format!("{} × {} px", st.doc.width, st.doc.height));
+            }
+            let has_sel = st.doc.selection.is_some();
+            sel_banner_c.set_visible(has_sel);
+            if let Some((_, _, sw, sh)) = st.doc.selection.as_ref().and_then(|s| s.bounds()) {
+                l_sel.set_text(&format!("|  {sw} × {sh} px"));
+            } else if let Some((_, _, cw, ch)) = st.crop_rect {
+                l_sel.set_text(&format!("|  {cw} × {ch} px"));
+            } else {
+                l_sel.set_text("");
+            }
+
+            let zpct = (st.zoom * 100.0).round();
+            l_zoom.set_text(&format!("{}%", zpct as i32));
+            z_scale.set_value(zpct.clamp(10.0, 800.0));
+
+            // Contextual Bar Visibility
+            let t = st.tool;
+            brush_dd_c.set_visible(t == Tool::Brush);
+            blur_mode_dd_c.set_visible(t == Tool::BlurBrush);
+            lbl_blur_str_c.set_visible(t == Tool::BlurBrush);
+            scale_blur_str_c.set_visible(t == Tool::BlurBrush);
+            shape_picker_c.set_visible(t == Tool::Shape);
+            shape_picker_c.set_label(shape_name(st.shape_kind));
+            shape_mode_c.set_visible(t == Tool::Shape);
+            outline_style_c.set_visible(t == Tool::Shape && st.outline_style != OutlineStyle::None);
+            btn_cs_c.set_visible(t == Tool::Shape && st.doc.live_shape.is_some());
+            let show_size = matches!(
+                t,
+                Tool::Brush
+                    | Tool::Eraser
+                    | Tool::MagicEraser
+                    | Tool::BlurBrush
+                    | Tool::Shape
+                    | Tool::StepStamp
+            );
+            lbl_sz_c.set_visible(show_size);
+            spin_sz_c.set_visible(show_size);
+            spin_sz_c.set_value(st.brush_size as f64);
+            let show_op = matches!(t, Tool::Brush | Tool::Eraser);
+            lbl_op_c.set_visible(show_op);
+            scale_op_c.set_visible(show_op);
+            let show_tol = matches!(t, Tool::Fill | Tool::MagicWand);
+            lbl_tol_c.set_visible(show_tol);
+            spin_tol_c.set_visible(show_tol);
+            grad_dd_c.set_visible(t == Tool::Gradient);
+            chk_ts_c.set_visible(matches!(t, Tool::SelectRect | Tool::SelectLasso | Tool::MagicWand));
+            crop_dd_c.set_visible(t == Tool::Crop);
+            btn_crop_c.set_visible(t == Tool::Crop && st.crop_rect.is_some());
+            btn_rs_c.set_visible(t == Tool::StepStamp);
+            let has_magic_mask = st.magic_erase_mask.as_ref().and_then(|m| m.bounds()).is_some();
+            btn_me_apply_c.set_visible(t == Tool::MagicEraser && has_magic_mask);
+            btn_me_clear_c.set_visible(t == Tool::MagicEraser && has_magic_mask);
+            lbl_ai_hint_c.set_visible(matches!(t, Tool::MagicEraser | Tool::SmartSelect));
+            if t == Tool::SmartSelect {
+                lbl_ai_hint_c.set_text(tr(StrKey::AiSmartSelectHint));
+            } else if t == Tool::MagicEraser {
+                lbl_ai_hint_c.set_text(tr(StrKey::AiMagicEraseHint));
+            }
+            text_box_c.set_visible(t == Tool::Text);
+
+            l_mask_hint.set_visible(st.doc.editing_mask);
+
+            if let Some(layer) = st.doc.active_layer_ref() {
+                lop_scale.set_value((layer.opacity * 100.0) as f64);
+                if let Some(pos) = BlendMode::ALL.iter().position(|&m| m == layer.blend_mode) {
+                    b_dd.set_selected(pos as u32);
+                }
+            }
+
+            // Rebuild Photoshop-style Layer Stack with live thumbnails, masks, locks & adjustment icons!
+            while let Some(child) = l_box.first_child() {
+                l_box.remove(&child);
+            }
+            let active_idx = st.doc.active_layer;
+            let editing_mask = st.doc.editing_mask;
+            let layers_meta: Vec<_> = st
+                .doc
+                .layers
+                .iter()
+                .enumerate()
+                .rev()
+                .map(|(i, l)| {
+                    (
+                        i,
+                        l.name.clone(),
+                        l.visible,
+                        l.locked,
+                        l.opacity,
+                        matches!(l.kind, LayerKind::Adjustment(_)),
+                        l.effects.any_enabled(),
+                        l.buffer.clone(),
+                        l.mask.clone(),
+                    )
+                })
+                .collect();
+            drop(st);
+
+            for (idx, name, vis, locked, op, is_adj, has_fx, buf, mask_opt) in layers_meta {
+                let row = GtkBox::new(Orientation::Horizontal, 5);
+                row.add_css_class("sadeem-layer-row");
+                if idx == active_idx {
+                    row.add_css_class("sadeem-layer-row-active");
+                }
+
+                // Visibility eye
+                let eye = ToggleButton::new();
+                eye.set_icon_name(if vis { "view-reveal-symbolic" } else { "view-conceal-symbolic" });
+                eye.set_active(vis);
+                eye.add_css_class("flat");
+                {
+                    let st_v = st_rc.clone();
+                    let cv_v = canvas.clone();
+                    eye.connect_toggled(move |b| {
+                        let mut s = st_v.borrow_mut();
+                        s.doc.set_layer_visibility(idx, b.is_active());
+                        s.invalidate();
+                        b.set_icon_name(if b.is_active() {
+                            "view-reveal-symbolic"
+                        } else {
+                            "view-conceal-symbolic"
+                        });
+                        drop(s);
+                        cv_v.queue_draw();
+                    });
+                }
+
+                // Layer content thumbnail (clicking edits Layer Pixels or Adjustment sliders)
+                let thumb_btn = Button::new();
+                thumb_btn.add_css_class("flat");
+                thumb_btn.add_css_class("sadeem-thumb-frame");
+                if idx == active_idx && !editing_mask {
+                    thumb_btn.add_css_class("sadeem-thumb-editing");
+                }
+                if is_adj {
+                    let ic = Image::from_icon_name(ICON_ADJUSTMENT);
+                    ic.set_pixel_size(24);
+                    thumb_btn.set_child(Some(&ic));
+                } else {
+                    thumb_btn.set_child(Some(&make_thumbnail_image(&buf, 28)));
+                }
+                {
+                    let st_t = st_rc.clone();
+                    let cv_t = canvas.clone();
+                    let sy_t = call_sync_c.clone();
+                    let win_t = win_c.clone();
+                    thumb_btn.connect_clicked(move |_| {
+                        let mut s = st_t.borrow_mut();
+                        s.doc.commit_overlays();
+                        s.doc.active_layer = idx;
+                        s.doc.editing_mask = false;
+                        drop(s);
+                        cv_t.queue_draw();
+                        sy_t();
+                        if is_adj {
+                            show_adjustment_dialog(&win_t, st_t.clone(), cv_t.clone(), sy_t.clone(), false);
+                        }
+                    });
+                }
+
+                row.append(&eye);
+                row.append(&thumb_btn);
+
+                // Optional Mask thumbnail (clicking enters Mask Editing mode!)
+                if let Some(mbuf) = mask_opt {
+                    let mask_btn = Button::new();
+                    mask_btn.add_css_class("flat");
+                    mask_btn.add_css_class("sadeem-thumb-frame");
+                    mask_btn.set_tooltip_text(Some(tr(StrKey::LayerMask)));
+                    if idx == active_idx && editing_mask {
+                        mask_btn.add_css_class("sadeem-thumb-editing");
+                    }
+                    mask_btn.set_child(Some(&make_thumbnail_image(&mbuf, 26)));
+                    let st_m = st_rc.clone();
+                    let cv_m = canvas.clone();
+                    let sy_m = call_sync_c.clone();
+                    mask_btn.connect_clicked(move |_| {
+                        let mut s = st_m.borrow_mut();
+                        s.doc.commit_overlays();
+                        s.doc.active_layer = idx;
+                        s.doc.editing_mask = true;
+                        drop(s);
+                        cv_m.queue_draw();
+                        sy_m();
+                    });
+                    row.append(&mask_btn);
+                }
+
+                // Layer name + opacity + fx tag
+                let tag = if has_fx { " fx" } else { "" };
+                let name_btn = Button::with_label(&format!(
+                    "{name}{tag} ({}%)",
+                    (op * 100.0).round() as i32
+                ));
+                name_btn.add_css_class("flat");
+                name_btn.set_hexpand(true);
+                if let Some(lbl) = name_btn.child().and_then(|w| w.downcast::<Label>().ok()) {
+                    lbl.set_xalign(0.0);
+                    lbl.set_ellipsize(pango::EllipsizeMode::End);
+                }
+                {
+                    let st_s = st_rc.clone();
+                    let cv_s = canvas.clone();
+                    let sy_s = call_sync_c.clone();
+                    name_btn.connect_clicked(move |_| {
+                        let mut s = st_s.borrow_mut();
+                        s.doc.commit_overlays();
+                        s.doc.active_layer = idx;
+                        s.doc.editing_mask = false;
+                        drop(s);
+                        cv_s.queue_draw();
+                        sy_s();
+                    });
+                }
+
+                // Lock / Unlock button 🔒
+                let lock_btn = ToggleButton::new();
+                lock_btn.set_icon_name(if locked { ICON_LOCK } else { ICON_UNLOCK });
+                lock_btn.set_active(locked);
+                lock_btn.add_css_class("flat");
+                {
+                    let st_lk = st_rc.clone();
+                    let sy_lk = call_sync_c.clone();
+                    lock_btn.connect_toggled(move |b| {
+                        st_lk.borrow_mut().doc.set_layer_locked(idx, b.is_active());
+                        sy_lk();
+                    });
+                }
+
+                row.append(&name_btn);
+                row.append(&lock_btn);
+                l_box.append(&row);
+            }
+
+            *syncing.borrow_mut() = false;
+        })
+    };
+    *sync_ui_slot.borrow_mut() = Some(sync_ui.clone());
+
+    // ---- Tab Factory: creates a complete independent Document Tab ----
+    let create_tab = {
+        let tv = tab_view.clone();
+        let tb = tabs.clone();
+        let win_c = window.clone();
+        let to_c = toast_overlay.clone();
+        let sy_c = call_sync.clone();
+        let te_c = text_entry.clone();
+        Rc::new(move |doc: Document| {
+            let mut st_init = AppState::new(tr(StrKey::BackgroundLayer));
+            st_init.doc = doc;
+            st_init.invalidate();
+            let st_rc = Rc::new(RefCell::new(st_init));
+
+            // Temporary placeholder until canvas is built
+            let canvas_slot: Rc<RefCell<Option<DrawingArea>>> = Rc::new(RefCell::new(None));
+            let cbs = Rc::new(CanvasCallbacks {
+                on_ui_sync: sy_c.clone(),
+                on_locked_edit_attempt: {
+                    let w = win_c.clone();
+                    let s = st_rc.clone();
+                    let cs = canvas_slot.clone();
+                    let sy = sy_c.clone();
+                    Rc::new(move || {
+                        if let Some(cv) = cs.borrow().clone() {
+                            show_original_protected_dialog(&w, s.clone(), cv, sy.clone());
+                        }
+                    })
+                },
+                on_text_focus_request: {
+                    let te = te_c.clone();
+                    Rc::new(move || {
+                        te.grab_focus();
+                    })
+                },
+                on_smart_select_click: {
+                    let to = to_c.clone();
+                    let s = st_rc.clone();
+                    let cs = canvas_slot.clone();
+                    let sy = sy_c.clone();
+                    Rc::new(move |px, py, is_fg, append| {
+                        if let Some(cv) = cs.borrow().clone() {
+                            run_ai_smart_select_click(
+                                &to,
+                                s.clone(),
+                                cv,
+                                sy.clone(),
+                                px,
+                                py,
+                                is_fg,
+                                append,
+                            );
+                        }
+                    })
+                },
+            });
+
+            let canvas = build_canvas_widget(st_rc.clone(), cbs);
+            *canvas_slot.borrow_mut() = Some(canvas.clone());
+
+            // Drag & drop image onto this tab inserts it as a NEW LAYER above current layer!
+            {
+                let drop_target = DropTarget::new(gio::File::static_type(), gdk::DragAction::COPY);
+                let st_d = st_rc.clone();
+                let cv_d = canvas.clone();
+                let sy_d = sy_c.clone();
+                let to_d = to_c.clone();
+                drop_target.connect_drop(move |_, val, _, _| {
+                    if let Ok(file) = val.get::<gio::File>() {
+                        if let Some(path) = file.path() {
+                            if let Ok(buf) = PixelBuffer::load_file(&path) {
+                                let lname = path
+                                    .file_stem()
+                                    .and_then(|s| s.to_str())
+                                    .unwrap_or(tr(StrKey::NewLayerName))
+                                    .to_string();
+                                let mut st = st_d.borrow_mut();
+                                st.doc.add_image_as_layer(lname, buf);
+                                st.invalidate();
+                                drop(st);
+                                cv_d.queue_draw();
+                                sy_d();
+                                return true;
+                            } else {
+                                to_d.add_toast(adw::Toast::new(tr(StrKey::ErrorTitle)));
+                            }
+                        }
+                    }
+                    false
+                });
+                canvas.add_controller(drop_target);
+            }
+
+            let title = st_rc
+                .borrow()
+                .doc
+                .file_path
+                .as_ref()
+                .and_then(|p| p.file_name())
+                .and_then(|s| s.to_str())
+                .unwrap_or(tr(StrKey::Untitled))
+                .to_string();
+
+            let page = tv.append(&canvas);
+            page.set_title(&title);
+            let key = page.as_ptr() as usize;
+            tb.borrow_mut().insert(
+                key,
+                TabDoc {
+                    state: st_rc,
+                    canvas,
+                    page: page.clone(),
+                },
+            );
+            tv.set_selected_page(&page);
+            sy_c();
+        })
+    };
+
+    // Open initial tab
+    if let Some(ref p) = initial_file {
+        if let Ok(doc) = Document::open_file(p, tr(StrKey::BackgroundLayer)) {
+            create_tab(doc);
+        } else {
+            create_tab(Document::new(1280, 720, Rgba::WHITE, tr(StrKey::BackgroundLayer)));
+        }
+    } else {
+        create_tab(Document::new(1280, 720, Rgba::WHITE, tr(StrKey::BackgroundLayer)));
+    }
+
+    // Sync UI when switching tabs & cleanup closed tabs
+    {
+        let sy_sw = call_sync.clone();
+        tab_view.connect_selected_page_notify(move |_| sy_sw());
+    }
+    {
+        let tb_cl = tabs.clone();
+        tab_view.connect_close_page(move |tv, page| {
+            let key = page.as_ptr() as usize;
+            tb_cl.borrow_mut().remove(&key);
+            tv.close_page_finish(page, true);
+            glib::Propagation::Stop
+        });
+    }
+
+    // ---- Wire Tool Buttons ----
+    for &(tool, ref tb) in tool_buttons_rc.iter() {
+        let get_t = active_tab.clone();
+        let sy_c = call_sync.clone();
+        let te_c = text_entry.clone();
+        tb.connect_toggled(move |b| {
+            if b.is_active() {
+                if let Some((st_rc, cv, _)) = get_t() {
+                    let mut st = st_rc.borrow_mut();
+                    if st.tool != tool {
+                        st.commit_active_text();
+                        st.doc.commit_overlays();
+                        st.crop_rect = None;
+                        st.tool = tool;
+                        st.invalidate();
+                    }
+                    drop(st);
+                    cv.queue_draw();
+                    sy_c();
+                    if tool == Tool::Text {
+                        te_c.grab_focus();
+                    }
+                }
+            }
+        });
+    }
+
+    // ---- Wire Visual Shapes Gallery Tiles ----
+    for (sk, tile_btn) in shape_tile_btns {
+        let get_t = active_tab.clone();
+        let sy_c = call_sync.clone();
+        let pop = shapes_popover.clone();
+        tile_btn.connect_clicked(move |_| {
+            if let Some((st_rc, cv, _)) = get_t() {
+                let mut st = st_rc.borrow_mut();
+                st.shape_kind = sk;
+                if let Some(ref mut sh) = st.doc.live_shape {
+                    sh.kind = sk;
+                    st.invalidate();
+                }
+                drop(st);
+                cv.queue_draw();
+                sy_c();
+            }
+            pop.popdown();
+        });
+    }
+
+    // ---- Wire Contextual Bar Controls ----
+    {
+        let get_t = active_tab.clone();
+        let sy_c = call_sync.clone();
+        brush_dd.connect_selected_notify(move |dd| {
+            if let (Some(&bk), Some((st_rc, _, _))) = (SELECTABLE_BRUSHES.get(dd.selected() as usize), get_t()) {
+                st_rc.borrow_mut().brush_kind = bk;
+                sy_c();
+            }
+        });
+    }
+    {
+        let get_t = active_tab.clone();
+        blur_mode_dd.connect_selected_notify(move |dd| {
+            if let Some((st_rc, _, _)) = get_t() {
+                st_rc.borrow_mut().blur_mode = match dd.selected() {
+                    1 => BlurMode::Pixelate,
+                    2 => BlurMode::Smudge,
+                    _ => BlurMode::Gaussian,
+                };
+            }
+        });
+    }
+    {
+        let get_t = active_tab.clone();
+        scale_blur_str.connect_value_changed(move |sc| {
+            if let Some((st_rc, _, _)) = get_t() {
+                st_rc.borrow_mut().blur_strength = (sc.value() / 100.0) as f32;
+            }
+        });
+    }
+    {
+        let get_t = active_tab.clone();
+        let sy_c = call_sync.clone();
+        shape_mode_dd.connect_selected_notify(move |dd| {
+            if let Some((st_rc, cv, _)) = get_t() {
+                let mut st = st_rc.borrow_mut();
+                match dd.selected() {
+                    1 => {
+                        st.outline_style = OutlineStyle::None;
+                        st.fill_style = FillStyle::Solid;
+                    }
+                    2 => {
+                        if st.outline_style == OutlineStyle::None {
+                            st.outline_style = OutlineStyle::Solid;
+                        }
+                        st.fill_style = FillStyle::Solid;
+                    }
+                    _ => {
+                        if st.outline_style == OutlineStyle::None {
+                            st.outline_style = OutlineStyle::Solid;
+                        }
+                        st.fill_style = FillStyle::None;
+                    }
+                }
+                let os = st.outline_style;
+                let fs = st.fill_style;
+                if let Some(ref mut sh) = st.doc.live_shape {
+                    sh.outline_style = os;
+                    sh.fill_style = fs;
+                    st.invalidate();
+                }
+                drop(st);
+                cv.queue_draw();
+                sy_c();
+            }
+        });
+    }
+    {
+        let get_t = active_tab.clone();
+        outline_style_dd.connect_selected_notify(move |dd| {
+            if let Some((st_rc, cv, _)) = get_t() {
+                let os = match dd.selected() {
+                    1 => OutlineStyle::Dashed,
+                    2 => OutlineStyle::Dotted,
+                    _ => OutlineStyle::Solid,
+                };
+                let mut st = st_rc.borrow_mut();
+                st.outline_style = os;
+                if let Some(ref mut sh) = st.doc.live_shape {
+                    sh.outline_style = os;
+                    st.invalidate();
+                }
+                drop(st);
+                cv.queue_draw();
+            }
+        });
+    }
+    {
+        let get_t = active_tab.clone();
+        let sy_c = call_sync.clone();
+        btn_commit_shape.connect_clicked(move |_| {
+            if let Some((st_rc, cv, _)) = get_t() {
+                let mut st = st_rc.borrow_mut();
+                st.doc.commit_live_shape();
+                st.invalidate();
+                drop(st);
+                cv.queue_draw();
+                sy_c();
+            }
+        });
+    }
+    {
+        let get_t = active_tab.clone();
+        let sync_f = syncing_ui.clone();
+        spin_size.connect_value_changed(move |sp| {
+            if *sync_f.borrow() {
+                return;
+            }
+            if let Some((st_rc, cv, _)) = get_t() {
+                let mut st = st_rc.borrow_mut();
+                let sz = sp.value() as f32;
+                st.brush_size = sz;
+                if let Some(ref mut sh) = st.doc.live_shape {
+                    sh.stroke_width = sz;
+                    st.invalidate();
+                    drop(st);
+                    cv.queue_draw();
+                }
+            }
+        });
+    }
+    {
+        let get_t = active_tab.clone();
+        scale_op.connect_value_changed(move |sc| {
+            if let Some((st_rc, _, _)) = get_t() {
+                st_rc.borrow_mut().brush_opacity = (sc.value() / 100.0) as f32;
+            }
+        });
+    }
+    {
+        let get_t = active_tab.clone();
+        spin_tol.connect_value_changed(move |sp| {
+            if let Some((st_rc, _, _)) = get_t() {
+                st_rc.borrow_mut().fill_tolerance = sp.value().round().clamp(0.0, 255.0) as u8;
+            }
+        });
+    }
+    {
+        let get_t = active_tab.clone();
+        grad_dd.connect_selected_notify(move |dd| {
+            if let Some((st_rc, _, _)) = get_t() {
+                st_rc.borrow_mut().gradient_kind = if dd.selected() == 1 {
+                    GradientKind::Radial
+                } else {
+                    GradientKind::Linear
+                };
+            }
+        });
+    }
+    {
+        let get_t = active_tab.clone();
+        chk_trans_sel.connect_toggled(move |c| {
+            if let Some((st_rc, cv, _)) = get_t() {
+                let mut st = st_rc.borrow_mut();
+                let trans = c.is_active();
+                st.transparent_selection = trans;
+                if let Some(ref mut fl) = st.doc.floating {
+                    fl.transparent_bg = trans;
+                    st.invalidate();
+                }
+                drop(st);
+                cv.queue_draw();
+            }
+        });
+    }
+    {
+        let get_t = active_tab.clone();
+        crop_aspect_dd.connect_selected_notify(move |dd| {
+            if let Some((st_rc, _, _)) = get_t() {
+                st_rc.borrow_mut().crop_aspect = match dd.selected() {
+                    1 => CropAspect::Square,
+                    2 => CropAspect::Ratio16x9,
+                    3 => CropAspect::Ratio4x3,
+                    _ => CropAspect::Free,
+                };
+            }
+        });
+    }
+    let do_apply_crop = {
+        let get_t = active_tab.clone();
+        let sy_c = call_sync.clone();
+        Rc::new(move || {
+            if let Some((st_rc, cv, _)) = get_t() {
+                let mut st = st_rc.borrow_mut();
+                if let Some((x, y, w, h)) = st.crop_rect.take() {
+                    st.doc.crop_to_rect(x, y, w, h);
+                    st.user_panned_or_zoomed = false;
+                    st.invalidate();
+                    st.invalidate_selection();
+                } else if st.doc.crop_to_selection() {
+                    st.user_panned_or_zoomed = false;
+                    st.invalidate();
+                    st.invalidate_selection();
+                }
+                drop(st);
+                cv.queue_draw();
+                sy_c();
+            }
+        })
+    };
+    {
+        let f = do_apply_crop.clone();
+        btn_apply_crop.connect_clicked(move |_| f());
+    }
+    {
+        let get_t = active_tab.clone();
+        btn_reset_step.connect_clicked(move |_| {
+            if let Some((st_rc, _, _)) = get_t() {
+                st_rc.borrow_mut().step_counter = 1;
+            }
+        });
+    }
+
+    // ---- Wire Selection Banner Buttons ----
+    {
+        let get_t = active_tab.clone();
+        let sy_c = call_sync.clone();
+        btn_deselect.connect_clicked(move |_| {
+            if let Some((st_rc, cv, _)) = get_t() {
+                let mut st = st_rc.borrow_mut();
+                st.doc.clear_selection();
+                st.invalidate();
+                st.invalidate_selection();
+                drop(st);
+                cv.queue_draw();
+                sy_c();
+            }
+        });
+    }
+    {
+        let get_t = active_tab.clone();
+        let sy_c = call_sync.clone();
+        btn_sel_invert.connect_clicked(move |_| {
+            if let Some((st_rc, cv, _)) = get_t() {
+                let mut st = st_rc.borrow_mut();
+                st.doc.invert_selection();
+                st.invalidate_selection();
+                drop(st);
+                cv.queue_draw();
+                sy_c();
+            }
+        });
+    }
+    {
+        let get_t = active_tab.clone();
+        let sy_c = call_sync.clone();
+        btn_sel_mask.connect_clicked(move |_| {
+            if let Some((st_rc, cv, _)) = get_t() {
+                let mut st = st_rc.borrow_mut();
+                if st.doc.add_mask_from_selection() {
+                    st.invalidate();
+                    st.invalidate_selection();
+                }
+                drop(st);
+                cv.queue_draw();
+                sy_c();
+            }
+        });
+    }
+    {
+        let get_t = active_tab.clone();
+        let sy_c = call_sync.clone();
+        btn_sel_to_layer.connect_clicked(move |_| {
+            if let Some((st_rc, cv, _)) = get_t() {
+                let mut st = st_rc.borrow_mut();
+                let n = st.doc.layers.len() + 1;
+                if st.doc.copy_selection_to_new_layer(format!("{} {n}", tr(StrKey::NewLayerName))) {
+                    st.invalidate();
+                    st.invalidate_selection();
+                }
+                drop(st);
+                cv.queue_draw();
+                sy_c();
+            }
+        });
+    }
+    {
+        let f = do_apply_crop.clone();
+        btn_sel_crop.connect_clicked(move |_| f());
+    }
+
+    // ---- Wire Live Text Tool ----
+    {
+        let update_text = {
+            let get_t = active_tab.clone();
+            let te = text_entry.clone();
+            let fd = font_dd.clone();
+            let fonts = system_fonts.clone();
+            let fs = spin_font_size.clone();
+            let tb = tgl_bold.clone();
+            let ti = tgl_italic.clone();
+            let tu = tgl_underline.clone();
+            let cb = chk_text_bg.clone();
+            Rc::new(move || {
+                if let Some((st_rc, cv, _)) = get_t() {
+                    let mut st = st_rc.borrow_mut();
+                    st.text_spec.text = te.text().to_string();
+                    st.text_spec.font_family = fonts
+                        .get(fd.selected() as usize)
+                        .cloned()
+                        .unwrap_or_else(|| "Sans".to_string());
+                    st.text_spec.font_size = fs.value();
+                    st.text_spec.bold = tb.is_active();
+                    st.text_spec.italic = ti.is_active();
+                    st.text_spec.underline = tu.is_active();
+                    st.text_spec.opaque_bg = cb.is_active();
+                    st.text_spec.color = st.color1;
+                    st.text_spec.bg_color = st.color2;
+                    let spec_clone = st.text_spec.clone();
+                    if let Some(ref mut ov) = st.active_text {
+                        ov.spec = spec_clone;
+                    } else if !spec_clone.text.is_empty() && st.tool == Tool::Text {
+                        let cx = st.doc.width as f32 * 0.25;
+                        let cy = st.doc.height as f32 * 0.35;
+                        st.active_text = Some(crate::state::ActiveTextOverlay {
+                            x: cx,
+                            y: cy,
+                            spec: spec_clone,
+                        });
+                    }
+                    drop(st);
+                    cv.queue_draw();
+                }
+            })
+        };
+        let u1 = update_text.clone();
+        text_entry.connect_changed(move |_| u1());
+        let u2 = update_text.clone();
+        font_dd.connect_selected_notify(move |_| u2());
+        let u3 = update_text.clone();
+        spin_font_size.connect_value_changed(move |_| u3());
+        let u4 = update_text.clone();
+        tgl_bold.connect_toggled(move |_| u4());
+        let u5 = update_text.clone();
+        tgl_italic.connect_toggled(move |_| u5());
+        let u6 = update_text.clone();
+        tgl_underline.connect_toggled(move |_| u6());
+        let u7 = update_text.clone();
+        chk_text_bg.connect_toggled(move |_| u7());
+
+        let commit_text = {
+            let get_t = active_tab.clone();
+            let sy_p = call_sync.clone();
+            let te_p = text_entry.clone();
+            let win_p = window.clone();
+            Rc::new(move || {
+                if let Some((st_rc, cv, _)) = get_t() {
+                    if st_rc.borrow().doc.is_active_layer_locked() {
+                        show_original_protected_dialog(&win_p, st_rc, cv, sy_p.clone());
+                        return;
+                    }
+                    let mut st = st_rc.borrow_mut();
+                    if st.active_text.is_none() && !te_p.text().is_empty() {
+                        let mut spec = st.text_spec.clone();
+                        spec.text = te_p.text().to_string();
+                        spec.color = st.color1;
+                        spec.bg_color = st.color2;
+                        let cx = st.doc.width as f32 * 0.25;
+                        let cy = st.doc.height as f32 * 0.35;
+                        st.active_text = Some(crate::state::ActiveTextOverlay { x: cx, y: cy, spec });
+                    }
+                    st.commit_active_text();
+                    drop(st);
+                    te_p.set_text("");
+                    cv.queue_draw();
+                    sy_p();
+                }
+            })
+        };
+        let ct1 = commit_text.clone();
+        btn_place_text.connect_clicked(move |_| ct1());
+        let ct2 = commit_text.clone();
+        text_entry.connect_activate(move |_| ct2());
+    }
+
+    // ---- Wire Colors & Swatches ----
+    {
+        let get_t = active_tab.clone();
+        let sync_f = syncing_ui.clone();
+        let c1_b = color1_btn.clone();
+        let c2_b = color2_btn.clone();
+        color1_btn.connect_rgba_notify(move |btn| {
+            if *sync_f.borrow() {
+                return;
+            }
+            if let Some((st_rc, cv, _)) = get_t() {
+                let mut st = st_rc.borrow_mut();
+                st.active_color_slot = 1;
+                st.set_active_color(gdk_to_rgba(btn.rgba()));
+                c1_b.add_css_class("sadeem-color-well-active");
+                c2_b.remove_css_class("sadeem-color-well-active");
+                drop(st);
+                cv.queue_draw();
+            }
+        });
+    }
+    {
+        let get_t = active_tab.clone();
+        let sync_f = syncing_ui.clone();
+        let c1_b = color1_btn.clone();
+        let c2_b = color2_btn.clone();
+        color2_btn.connect_rgba_notify(move |btn| {
+            if *sync_f.borrow() {
+                return;
+            }
+            if let Some((st_rc, cv, _)) = get_t() {
+                let mut st = st_rc.borrow_mut();
+                st.active_color_slot = 2;
+                st.set_active_color(gdk_to_rgba(btn.rgba()));
+                c2_b.add_css_class("sadeem-color-well-active");
+                c1_b.remove_css_class("sadeem-color-well-active");
+                drop(st);
+                cv.queue_draw();
+            }
+        });
+    }
+    {
+        let get_t = active_tab.clone();
+        let sy_c = call_sync.clone();
+        btn_swap.connect_clicked(move |_| {
+            if let Some((st_rc, cv, _)) = get_t() {
+                st_rc.borrow_mut().swap_colors();
+                cv.queue_draw();
+                sy_c();
+            }
+        });
+    }
+    for (col, sb) in swatch_buttons {
+        let get_t = active_tab.clone();
+        let sy_c = call_sync.clone();
+        sb.connect_clicked(move |_| {
+            if let Some((st_rc, cv, _)) = get_t() {
+                st_rc.borrow_mut().set_active_color(col);
+                cv.queue_draw();
+                sy_c();
+            }
+        });
+        let rc = gtk4::GestureClick::new();
+        rc.set_button(3);
+        let get_r = active_tab.clone();
+        let sy_r = call_sync.clone();
+        rc.connect_pressed(move |_, _, _, _| {
+            if let Some((st_rc, cv, _)) = get_r() {
+                let mut st = st_rc.borrow_mut();
+                st.color2 = col;
+                if let Some(ref mut s) = st.doc.live_shape {
+                    s.fill_color = col;
+                    st.invalidate();
+                }
+                drop(st);
+                cv.queue_draw();
+                sy_r();
+            }
+        });
+        sb.add_controller(rc);
+    }
+
+    // ---- Wire Layers SplitView & Photoshop Layer Controls ----
+    {
+        let sv = split_view.clone();
+        btn_layers_toggle.connect_toggled(move |b| {
+            sv.set_show_sidebar(b.is_active());
+        });
+    }
+    {
+        let get_t = active_tab.clone();
+        let sy_c = call_sync.clone();
+        btn_add_layer.connect_clicked(move |_| {
+            if let Some((st_rc, cv, _)) = get_t() {
+                let mut st = st_rc.borrow_mut();
+                let n = st.doc.layers.len() + 1;
+                st.doc
+                    .add_layer(format!("{} {n}", tr(StrKey::NewLayerName)), Rgba::TRANSPARENT);
+                st.invalidate();
+                drop(st);
+                cv.queue_draw();
+                sy_c();
+            }
+        });
+    }
+    {
+        let get_t = active_tab.clone();
+        let win_c = window.clone();
+        let sy_c = call_sync.clone();
+        btn_add_adj.connect_clicked(move |_| {
+            if let Some((st_rc, cv, _)) = get_t() {
+                show_adjustment_dialog(&win_c, st_rc, cv, sy_c.clone(), true);
+            }
+        });
+    }
+    {
+        let get_t = active_tab.clone();
+        let sy_c = call_sync.clone();
+        btn_add_mask.connect_clicked(move |_| {
+            if let Some((st_rc, cv, _)) = get_t() {
+                let mut st = st_rc.borrow_mut();
+                if st.doc.selection.is_some() {
+                    st.doc.add_mask_from_selection();
+                    st.invalidate_selection();
+                } else if st.doc.active_layer_ref().and_then(|l| l.mask.as_ref()).is_some() {
+                    st.doc.invert_active_mask();
+                } else {
+                    st.doc.add_mask_to_active(true);
+                }
+                st.invalidate();
+                drop(st);
+                cv.queue_draw();
+                sy_c();
+            }
+        });
+    }
+    {
+        let get_t = active_tab.clone();
+        let win_c = window.clone();
+        let sy_c = call_sync.clone();
+        btn_fx.connect_clicked(move |_| {
+            if let Some((st_rc, cv, _)) = get_t() {
+                show_layer_fx_dialog(&win_c, st_rc, cv, sy_c.clone());
+            }
+        });
+    }
+    {
+        let get_t = active_tab.clone();
+        let sy_c = call_sync.clone();
+        btn_dup_layer.connect_clicked(move |_| {
+            if let Some((st_rc, cv, _)) = get_t() {
+                let mut st = st_rc.borrow_mut();
+                st.doc.duplicate_active_layer();
+                st.invalidate();
+                drop(st);
+                cv.queue_draw();
+                sy_c();
+            }
+        });
+    }
+    {
+        let get_t = active_tab.clone();
+        let sy_c = call_sync.clone();
+        btn_del_layer.connect_clicked(move |_| {
+            if let Some((st_rc, cv, _)) = get_t() {
+                let mut st = st_rc.borrow_mut();
+                let idx = st.doc.active_layer;
+                if st.doc.editing_mask {
+                    st.doc.remove_active_mask();
+                    st.invalidate();
+                } else if st.doc.delete_layer(idx) {
+                    st.invalidate();
+                }
+                drop(st);
+                cv.queue_draw();
+                sy_c();
+            }
+        });
+    }
+    {
+        let get_t = active_tab.clone();
+        let sy_c = call_sync.clone();
+        btn_l_up.connect_clicked(move |_| {
+            if let Some((st_rc, cv, _)) = get_t() {
+                let mut st = st_rc.borrow_mut();
+                let i = st.doc.active_layer;
+                if i + 1 < st.doc.layers.len() && st.doc.move_layer(i, i + 1) {
+                    st.invalidate();
+                }
+                drop(st);
+                cv.queue_draw();
+                sy_c();
+            }
+        });
+    }
+    {
+        let get_t = active_tab.clone();
+        let sy_c = call_sync.clone();
+        btn_l_down.connect_clicked(move |_| {
+            if let Some((st_rc, cv, _)) = get_t() {
+                let mut st = st_rc.borrow_mut();
+                let i = st.doc.active_layer;
+                if i > 0 && st.doc.move_layer(i, i - 1) {
+                    st.invalidate();
+                }
+                drop(st);
+                cv.queue_draw();
+                sy_c();
+            }
+        });
+    }
+    {
+        let get_t = active_tab.clone();
+        let sy_c = call_sync.clone();
+        btn_l_merge.connect_clicked(move |_| {
+            if let Some((st_rc, cv, _)) = get_t() {
+                let mut st = st_rc.borrow_mut();
+                let i = st.doc.active_layer;
+                if st.doc.merge_layer_down(i) {
+                    st.invalidate();
+                }
+                drop(st);
+                cv.queue_draw();
+                sy_c();
+            }
+        });
+    }
+    {
+        let get_t = active_tab.clone();
+        let sy_c = call_sync.clone();
+        btn_l_flat.connect_clicked(move |_| {
+            if let Some((st_rc, cv, _)) = get_t() {
+                let mut st = st_rc.borrow_mut();
+                st.doc.flatten_layers(tr(StrKey::BackgroundLayer));
+                st.invalidate();
+                drop(st);
+                cv.queue_draw();
+                sy_c();
+            }
+        });
+    }
+    {
+        let get_t = active_tab.clone();
+        let sync_f = syncing_ui.clone();
+        layer_op_scale.connect_value_changed(move |sc| {
+            if *sync_f.borrow() {
+                return;
+            }
+            if let Some((st_rc, cv, _)) = get_t() {
+                let mut st = st_rc.borrow_mut();
+                let i = st.doc.active_layer;
+                st.doc.set_layer_opacity(i, (sc.value() / 100.0) as f32);
+                st.invalidate();
+                drop(st);
+                cv.queue_draw();
+            }
+        });
+    }
+    {
+        let get_t = active_tab.clone();
+        let sync_f = syncing_ui.clone();
+        blend_dd.connect_selected_notify(move |dd| {
+            if *sync_f.borrow() {
+                return;
+            }
+            if let (Some(&mode), Some((st_rc, cv, _))) = (BlendMode::ALL.get(dd.selected() as usize), get_t()) {
+                let mut st = st_rc.borrow_mut();
+                let i = st.doc.active_layer;
+                st.doc.set_layer_blend_mode(i, mode);
+                st.invalidate();
+                drop(st);
+                cv.queue_draw();
+            }
+        });
+    }
+
+    // ---- Wire Undo/Redo, Transforms, AI BG Removal, Zoom ----
+    {
+        let get_t = active_tab.clone();
+        let sy_c = call_sync.clone();
+        btn_undo.connect_clicked(move |_| {
+            if let Some((st_rc, cv, _)) = get_t() {
+                let mut st = st_rc.borrow_mut();
+                if st.doc.undo() {
+                    st.invalidate();
+                    st.invalidate_selection();
+                }
+                drop(st);
+                cv.queue_draw();
+                sy_c();
+            }
+        });
+    }
+    {
+        let get_t = active_tab.clone();
+        let sy_c = call_sync.clone();
+        btn_redo.connect_clicked(move |_| {
+            if let Some((st_rc, cv, _)) = get_t() {
+                let mut st = st_rc.borrow_mut();
+                if st.doc.redo() {
+                    st.invalidate();
+                    st.invalidate_selection();
+                }
+                drop(st);
+                cv.queue_draw();
+                sy_c();
+            }
+        });
+    }
+    {
+        let get_t = active_tab.clone();
+        let sy_c = call_sync.clone();
+        btn_rot_cw.connect_clicked(move |_| {
+            if let Some((st_rc, cv, _)) = get_t() {
+                let mut st = st_rc.borrow_mut();
+                st.doc.rotate_90_cw();
+                st.invalidate();
+                drop(st);
+                cv.queue_draw();
+                sy_c();
+            }
+        });
+    }
+    {
+        let get_t = active_tab.clone();
+        let sy_c = call_sync.clone();
+        btn_rot_ccw.connect_clicked(move |_| {
+            if let Some((st_rc, cv, _)) = get_t() {
+                let mut st = st_rc.borrow_mut();
+                st.doc.rotate_90_ccw();
+                st.invalidate();
+                drop(st);
+                cv.queue_draw();
+                sy_c();
+            }
+        });
+    }
+    {
+        let get_t = active_tab.clone();
+        let sy_c = call_sync.clone();
+        btn_flip_h.connect_clicked(move |_| {
+            if let Some((st_rc, cv, _)) = get_t() {
+                let mut st = st_rc.borrow_mut();
+                st.doc.flip_horizontal();
+                st.invalidate();
+                drop(st);
+                cv.queue_draw();
+                sy_c();
+            }
+        });
+    }
+    {
+        let get_t = active_tab.clone();
+        let sy_c = call_sync.clone();
+        btn_flip_v.connect_clicked(move |_| {
+            if let Some((st_rc, cv, _)) = get_t() {
+                let mut st = st_rc.borrow_mut();
+                st.doc.flip_vertical();
+                st.invalidate();
+                drop(st);
+                cv.queue_draw();
+                sy_c();
+            }
+        });
+    }
+    let open_ai_bg = {
+        let get_t = active_tab.clone();
+        let win_c = window.clone();
+        let to_c = toast_overlay.clone();
+        let sy_c = call_sync.clone();
+        Rc::new(move || {
+            if let Some((st_rc, cv, _)) = get_t() {
+                show_ai_bg_dialog(&win_c, &to_c, st_rc, cv, sy_c.clone());
+            }
+        })
+    };
+    {
+        let f = open_ai_bg.clone();
+        btn_rm_bg.connect_clicked(move |_| f());
+    }
+    let do_ai_magic_erase = {
+        let get_t = active_tab.clone();
+        let win_c = window.clone();
+        let to_c = toast_overlay.clone();
+        let sy_c = call_sync.clone();
+        Rc::new(move || {
+            if let Some((st_rc, cv, _)) = get_t() {
+                run_ai_magic_erase(&win_c, &to_c, st_rc, cv, sy_c.clone());
+            }
+        })
+    };
+    {
+        let f = do_ai_magic_erase.clone();
+        btn_ai_erase_apply.connect_clicked(move |_| f());
+    }
+    {
+        let f = do_ai_magic_erase.clone();
+        btn_sel_ai_erase.connect_clicked(move |_| f());
+    }
+    {
+        let get_t = active_tab.clone();
+        let sy_c = call_sync.clone();
+        btn_ai_erase_clear.connect_clicked(move |_| {
+            if let Some((st_rc, cv, _)) = get_t() {
+                st_rc.borrow_mut().magic_erase_mask = None;
+                cv.queue_draw();
+                sy_c();
+            }
+        });
+    }
+
+    // Zoom
+    {
+        let get_t = active_tab.clone();
+        let sync_f = syncing_ui.clone();
+        let lbl_z = lbl_zoom.clone();
+        zoom_scale.connect_value_changed(move |sc| {
+            if *sync_f.borrow() {
+                return;
+            }
+            if let Some((st_rc, cv, _)) = get_t() {
+                let mut st = st_rc.borrow_mut();
+                st.user_panned_or_zoomed = true;
+                st.zoom = (sc.value() / 100.0).clamp(0.1, 32.0);
+                lbl_z.set_text(&format!("{}%", sc.value().round() as i32));
+                drop(st);
+                cv.queue_draw();
+            }
+        });
+    }
+    {
+        let get_t = active_tab.clone();
+        let sy_c = call_sync.clone();
+        btn_zoom_100.connect_clicked(move |_| {
+            if let Some((st_rc, cv, _)) = get_t() {
+                let mut st = st_rc.borrow_mut();
+                st.user_panned_or_zoomed = true;
+                st.zoom = 1.0;
+                st.pan_x = 0.0;
+                st.pan_y = 0.0;
+                drop(st);
+                cv.queue_draw();
+                sy_c();
+            }
+        });
+    }
+    let do_fit_window = {
+        let get_t = active_tab.clone();
+        let sy_c = call_sync.clone();
+        Rc::new(move || {
+            if let Some((st_rc, cv, _)) = get_t() {
+                let vw = (cv.width() as f64 - 80.0).max(100.0);
+                let vh = (cv.height() as f64 - 80.0).max(100.0);
+                let mut st = st_rc.borrow_mut();
+                let zx = vw / st.doc.width.max(1) as f64;
+                let zy = vh / st.doc.height.max(1) as f64;
+                st.zoom = zx.min(zy).clamp(0.1, 8.0);
+                st.pan_x = 0.0;
+                st.pan_y = 0.0;
+                st.user_panned_or_zoomed = false;
+                drop(st);
+                cv.queue_draw();
+                sy_c();
+            }
+        })
+    };
+    {
+        let f = do_fit_window.clone();
+        btn_zoom_fit.connect_clicked(move |_| f());
+    }
+
+    // ---- File Dialogs (Open in NEW TAB + Direct Insert as Layer + Save/Save As) ----
+    let show_save_as = {
+        let win_c = window.clone();
+        let get_t = active_tab.clone();
+        let sy_c = call_sync.clone();
+        let to_c = toast_overlay.clone();
+        Rc::new(move || {
+            let Some((st_rc, cv, _)) = get_t() else {
+                return;
+            };
+            let dlg = FileDialog::builder()
+                .title(tr(StrKey::SaveAs))
+                .initial_name("artwork.png")
+                .build();
+            let filters = gio::ListStore::new::<FileFilter>();
+            for (name, pat) in [
+                ("PNG (*.png)", "*.png"),
+                ("OpenRaster Layers (*.ora)", "*.ora"),
+                ("JPEG (*.jpg)", "*.jpg"),
+                ("WebP (*.webp)", "*.webp"),
+                ("BMP (*.bmp)", "*.bmp"),
+                ("TIFF (*.tiff)", "*.tiff"),
+                ("ICO (*.ico)", "*.ico"),
+            ] {
+                let f = FileFilter::new();
+                f.set_name(Some(name));
+                f.add_pattern(pat);
+                filters.append(&f);
+            }
+            dlg.set_filters(Some(&filters));
+
+            let sy_cb = sy_c.clone();
+            let to_cb = to_c.clone();
+            dlg.save(Some(&win_c), gio::Cancellable::NONE, move |res| {
+                if let Ok(file) = res {
+                    if let Some(path) = file.path() {
+                        let mut st = st_rc.borrow_mut();
+                        st.commit_active_text();
+                        match st.doc.save_file(&path) {
+                            Ok(()) => {
+                                st.invalidate();
+                                drop(st);
+                                to_cb.add_toast(adw::Toast::new(tr(StrKey::SavedOk)));
+                                cv.queue_draw();
+                                sy_cb();
+                            }
+                            Err(e) => {
+                                drop(st);
+                                to_cb.add_toast(adw::Toast::new(&format!("{}: {e}", tr(StrKey::ErrorTitle))));
+                            }
+                        }
+                    }
+                }
+            });
+        })
+    };
+
+    let do_save = {
+        let get_t = active_tab.clone();
+        let sy_c = call_sync.clone();
+        let to_c = toast_overlay.clone();
+        let save_as = show_save_as.clone();
+        Rc::new(move || {
+            let Some((st_rc, cv, _)) = get_t() else {
+                return;
+            };
+            let existing = st_rc.borrow().doc.file_path.clone();
+            if let Some(path) = existing {
+                let mut st = st_rc.borrow_mut();
+                st.commit_active_text();
+                match st.doc.save_file(&path) {
+                    Ok(()) => {
+                        st.invalidate();
+                        drop(st);
+                        to_c.add_toast(adw::Toast::new(tr(StrKey::SavedOk)));
+                        cv.queue_draw();
+                        sy_c();
+                    }
+                    Err(e) => {
+                        drop(st);
+                        to_c.add_toast(adw::Toast::new(&format!("{}: {e}", tr(StrKey::ErrorTitle))));
+                    }
+                }
+            } else {
+                save_as();
+            }
+        })
+    };
+    {
+        let s = do_save.clone();
+        btn_save.connect_clicked(move |_| s());
+    }
+
+    let do_open = {
+        let win_c = window.clone();
+        let get_t = active_tab.clone();
+        let mk_tab = create_tab.clone();
+        let sy_c = call_sync.clone();
+        let to_c = toast_overlay.clone();
+        Rc::new(move |as_layer: bool| {
+            let dlg = FileDialog::builder()
+                .title(if as_layer { tr(StrKey::ImportLayer) } else { tr(StrKey::Open) })
+                .build();
+            let f = FileFilter::new();
+            f.set_name(Some("Images & Projects (*.png, *.jpg, *.webp, *.bmp, *.ora)"));
+            for pat in ["*.png", "*.jpg", "*.jpeg", "*.webp", "*.bmp", "*.gif", "*.tif", "*.tiff", "*.ico", "*.ora"] {
+                f.add_pattern(pat);
+            }
+            let filters = gio::ListStore::new::<FileFilter>();
+            filters.append(&f);
+            dlg.set_filters(Some(&filters));
+
+            let get_cb = get_t.clone();
+            let mk_cb = mk_tab.clone();
+            let sy_cb = sy_c.clone();
+            let to_cb = to_c.clone();
+            dlg.open(Some(&win_c), gio::Cancellable::NONE, move |res| {
+                if let Ok(file) = res {
+                    if let Some(path) = file.path() {
+                        if as_layer {
+                            if let Some((st_rc, cv, _)) = get_cb() {
+                                match PixelBuffer::load_file(&path) {
+                                    Ok(buf) => {
+                                        let lname = path
+                                            .file_stem()
+                                            .and_then(|s| s.to_str())
+                                            .unwrap_or(tr(StrKey::NewLayerName))
+                                            .to_string();
+                                        let mut st = st_rc.borrow_mut();
+                                        st.doc.add_image_as_layer(lname, buf);
+                                        st.invalidate();
+                                        drop(st);
+                                        cv.queue_draw();
+                                        sy_cb();
+                                    }
+                                    Err(e) => to_cb.add_toast(adw::Toast::new(&e)),
+                                }
+                            }
+                        } else {
+                            // Opens in a NEW TAB without destroying existing work!
+                            match Document::open_file(&path, tr(StrKey::BackgroundLayer)) {
+                                Ok(doc) => mk_cb(doc),
+                                Err(e) => to_cb.add_toast(adw::Toast::new(&e)),
+                            }
+                        }
+                    }
+                }
+            });
+        })
+    };
+    {
+        let o = do_open.clone();
+        btn_open.connect_clicked(move |_| o(false));
+    }
+    {
+        let o = do_open.clone();
+        btn_insert_layer.connect_clicked(move |_| o(true));
+    }
+
+    // New Canvas -> opens in a NEW TAB!
+    {
+        let win_c = window.clone();
+        let mk_tab = create_tab.clone();
+        btn_new.connect_clicked(move |_| {
+            let dlg = adw::Dialog::builder()
+                .title(tr(StrKey::NewCanvas))
+                .content_width(340)
+                .build();
+            let content = GtkBox::new(Orientation::Vertical, 12);
+            content.set_margin_top(16);
+            content.set_margin_bottom(16);
+            content.set_margin_start(16);
+            content.set_margin_end(16);
+
+            let grid = Grid::new();
+            grid.set_row_spacing(10);
+            grid.set_column_spacing(12);
+            let sp_w = SpinButton::with_range(16.0, 8192.0, 16.0);
+            sp_w.set_value(1280.0);
+            let sp_h = SpinButton::with_range(16.0, 8192.0, 16.0);
+            sp_h.set_value(720.0);
+            let bg_dd = DropDown::new(
+                Some(StringList::new(&[tr(StrKey::WhiteBg), tr(StrKey::TransparentBg)])),
+                gtk4::Expression::NONE,
+            );
+            grid.attach(&Label::new(Some(tr(StrKey::WidthPx))), 0, 0, 1, 1);
+            grid.attach(&sp_w, 1, 0, 1, 1);
+            grid.attach(&Label::new(Some(tr(StrKey::HeightPx))), 0, 1, 1, 1);
+            grid.attach(&sp_h, 1, 1, 1, 1);
+            grid.attach(&Label::new(Some(tr(StrKey::BackgroundLayer))), 0, 2, 1, 1);
+            grid.attach(&bg_dd, 1, 2, 1, 1);
+            content.append(&grid);
+
+            let btn_row = GtkBox::new(Orientation::Horizontal, 8);
+            btn_row.set_halign(Align::End);
+            let b_can = Button::with_label(tr(StrKey::Cancel));
+            b_can.add_css_class("sadeem-pill-btn");
+            let b_ok = Button::with_label(tr(StrKey::Apply));
+            b_ok.add_css_class("sadeem-primary-btn");
+            btn_row.append(&b_can);
+            btn_row.append(&b_ok);
+            content.append(&btn_row);
+
+            let tb_view = adw::ToolbarView::new();
+            tb_view.add_top_bar(&adw::HeaderBar::new());
+            tb_view.set_content(Some(&content));
+            dlg.set_child(Some(&tb_view));
+
+            let d1 = dlg.clone();
+            b_can.connect_clicked(move |_| {
+                d1.close();
+            });
+            let d2 = dlg.clone();
+            let mk_ok = mk_tab.clone();
+            b_ok.connect_clicked(move |_| {
+                let nw = sp_w.value().round() as u32;
+                let nh = sp_h.value().round() as u32;
+                let bg = if bg_dd.selected() == 1 {
+                    Rgba::TRANSPARENT
+                } else {
+                    Rgba::WHITE
+                };
+                d2.close();
+                mk_ok(Document::new(nw, nh, bg, tr(StrKey::BackgroundLayer)));
+            });
+            dlg.present(Some(&win_c));
+        });
+    }
+
+    // ---- Menu Actions ----
+    add_window_action(&window, "save-as", {
+        let f = show_save_as.clone();
+        move || f()
+    });
+    add_window_action(&window, "import-layer", {
+        let f = do_open.clone();
+        move || f(true)
+    });
+    add_window_action(&window, "select-all", {
+        let get_t = active_tab.clone();
+        let sy_c = call_sync.clone();
+        move || {
+            if let Some((st_rc, cv, _)) = get_t() {
+                let mut st = st_rc.borrow_mut();
+                st.doc.select_all();
+                st.invalidate_selection();
+                drop(st);
+                cv.queue_draw();
+                sy_c();
+            }
+        }
+    });
+    add_window_action(&window, "deselect", {
+        let get_t = active_tab.clone();
+        let sy_c = call_sync.clone();
+        move || {
+            if let Some((st_rc, cv, _)) = get_t() {
+                let mut st = st_rc.borrow_mut();
+                st.doc.clear_selection();
+                st.invalidate();
+                st.invalidate_selection();
+                drop(st);
+                cv.queue_draw();
+                sy_c();
+            }
+        }
+    });
+    add_window_action(&window, "invert-sel", {
+        let get_t = active_tab.clone();
+        let sy_c = call_sync.clone();
+        move || {
+            if let Some((st_rc, cv, _)) = get_t() {
+                let mut st = st_rc.borrow_mut();
+                st.doc.invert_selection();
+                st.invalidate_selection();
+                drop(st);
+                cv.queue_draw();
+                sy_c();
+            }
+        }
+    });
+    add_window_action(&window, "resize-skew", {
+        let win_c = window.clone();
+        let get_t = active_tab.clone();
+        let sy_c = call_sync.clone();
+        move || {
+            if let Some((st_rc, cv, _)) = get_t() {
+                show_resize_skew_dialog(&win_c, st_rc, cv, sy_c.clone());
+            }
+        }
+    });
+    add_window_action(&window, "rotate-180", {
+        let get_t = active_tab.clone();
+        let sy_c = call_sync.clone();
+        move || {
+            if let Some((st_rc, cv, _)) = get_t() {
+                let mut st = st_rc.borrow_mut();
+                st.doc.rotate_180();
+                st.invalidate();
+                drop(st);
+                cv.queue_draw();
+                sy_c();
+            }
+        }
+    });
+    add_window_action(&window, "add-adj-layer", {
+        let win_c = window.clone();
+        let get_t = active_tab.clone();
+        let sy_c = call_sync.clone();
+        move || {
+            if let Some((st_rc, cv, _)) = get_t() {
+                show_adjustment_dialog(&win_c, st_rc, cv, sy_c.clone(), true);
+            }
+        }
+    });
+    add_window_action(&window, "layer-fx", {
+        let win_c = window.clone();
+        let get_t = active_tab.clone();
+        let sy_c = call_sync.clone();
+        move || {
+            if let Some((st_rc, cv, _)) = get_t() {
+                show_layer_fx_dialog(&win_c, st_rc, cv, sy_c.clone());
+            }
+        }
+    });
+    add_window_action(&window, "remove-bg", {
+        let f = open_ai_bg.clone();
+        move || f()
+    });
+    add_window_action(&window, "ai-magic-erase", {
+        let get_t = active_tab.clone();
+        let f_erase = do_ai_magic_erase.clone();
+        let tbtns = tool_buttons_rc.clone();
+        move || {
+            if let Some((st_rc, _, _)) = get_t() {
+                let has_target = st_rc
+                    .borrow()
+                    .magic_erase_mask
+                    .as_ref()
+                    .and_then(|m| m.bounds())
+                    .is_some()
+                    || st_rc.borrow().doc.selection.is_some();
+                if has_target {
+                    f_erase();
+                    return;
+                }
+            }
+            for &(t, ref tb) in tbtns.iter() {
+                if t == Tool::MagicEraser {
+                    tb.set_active(true);
+                    break;
+                }
+            }
+        }
+    });
+    add_window_action(&window, "ai-upscale", {
+        let get_t = active_tab.clone();
+        let win_c = window.clone();
+        let to_c = toast_overlay.clone();
+        let sy_c = call_sync.clone();
+        move || {
+            if let Some((st_rc, cv, _)) = get_t() {
+                show_ai_upscale_dialog(&win_c, &to_c, st_rc, cv, sy_c.clone());
+            }
+        }
+    });
+    add_window_action(&window, "ai-bokeh", {
+        let get_t = active_tab.clone();
+        let win_c = window.clone();
+        let to_c = toast_overlay.clone();
+        let sy_c = call_sync.clone();
+        move || {
+            if let Some((st_rc, cv, _)) = get_t() {
+                show_ai_bokeh_dialog(&win_c, &to_c, st_rc, cv, sy_c.clone());
+            }
+        }
+    });
+    add_window_action(&window, "ai-smart-select", {
+        let tbtns = tool_buttons_rc.clone();
+        move || {
+            for &(t, ref tb) in tbtns.iter() {
+                if t == Tool::SmartSelect {
+                    tb.set_active(true);
+                    break;
+                }
+            }
+        }
+    });
+    for (act_name, fx_kind) in [
+        ("fx-blur", 0u8),
+        ("fx-sharpen", 1),
+        ("fx-invert", 2),
+        ("fx-gray", 3),
+        ("fx-sepia", 4),
+    ] {
+        let get_t = active_tab.clone();
+        let win_c = window.clone();
+        let sy_c = call_sync.clone();
+        add_window_action(&window, act_name, move || {
+            if let Some((st_rc, cv, _)) = get_t() {
+                if st_rc.borrow().doc.is_active_layer_locked() {
+                    show_original_protected_dialog(&win_c, st_rc, cv, sy_c.clone());
+                    return;
+                }
+                let mut st = st_rc.borrow_mut();
+                match fx_kind {
+                    0 => st.doc.apply_blur(3),
+                    1 => st.doc.apply_sharpen(0.8),
+                    2 => st.doc.apply_invert(),
+                    3 => st.doc.apply_grayscale(),
+                    _ => st.doc.apply_sepia(),
+                }
+                st.invalidate();
+                drop(st);
+                cv.queue_draw();
+                sy_c();
+            }
+        });
+    }
+    add_window_action(&window, "toggle-rulers", {
+        let get_t = active_tab.clone();
+        move || {
+            if let Some((st_rc, cv, _)) = get_t() {
+                let mut st = st_rc.borrow_mut();
+                st.show_rulers = !st.show_rulers;
+                drop(st);
+                cv.queue_draw();
+            }
+        }
+    });
+    add_window_action(&window, "toggle-grid", {
+        let get_t = active_tab.clone();
+        move || {
+            if let Some((st_rc, cv, _)) = get_t() {
+                let mut st = st_rc.borrow_mut();
+                st.show_grid = !st.show_grid;
+                drop(st);
+                cv.queue_draw();
+            }
+        }
+    });
+    add_window_action(&window, "fit-window", {
+        let f = do_fit_window.clone();
+        move || f()
+    });
+    add_window_action(&window, "about", {
+        let win_c = window.clone();
+        move || {
+            let about = adw::AboutDialog::builder()
+                .application_name(tr(StrKey::AppTitle))
+                .application_icon("org.sadeem.Paint")
+                .version(env!("CARGO_PKG_VERSION"))
+                .developer_name("Sadeem OS")
+                .comments(tr(StrKey::AboutSummary))
+                .website("https://github.com/saifdiv432/sadeem-paint")
+                .license_type(gtk4::License::Gpl30)
+                .build();
+            about.present(Some(&win_c));
+        }
+    });
+
+    // ---- Global Keyboard Shortcuts (Ctrl+D Deselect, Shift Constrain, Enter Crop/Commit, Clipboard!) ----
+    {
+        let key_ctrl = EventControllerKey::new();
+        let get_t = active_tab.clone();
+        let sy_k = call_sync.clone();
+        let save_k = do_save.clone();
+        let save_as_k = show_save_as.clone();
+        let open_k = do_open.clone();
+        let crop_k = do_apply_crop.clone();
+        let magic_erase_k = do_ai_magic_erase.clone();
+        let win_k = window.clone();
+        let tbtns_k = tool_buttons_rc.clone();
+
+        key_ctrl.connect_key_pressed(move |_, key, _, mods| {
+            let ctrl = mods.contains(gdk::ModifierType::CONTROL_MASK);
+            let shift = mods.contains(gdk::ModifierType::SHIFT_MASK);
+
+            if matches!(key, gdk::Key::Shift_L | gdk::Key::Shift_R) {
+                if let Some((st_rc, _, _)) = get_t() {
+                    st_rc.borrow_mut().shift_held = true;
+                }
+            }
+
+            if !ctrl && matches!(gtk4::prelude::GtkWindowExt::focus(&win_k), Some(w) if w.is::<Entry>()) {
+                return glib::Propagation::Proceed;
+            }
+
+            let Some((st_rc, cv, _)) = get_t() else {
+                return glib::Propagation::Proceed;
+            };
+
+            if key == gdk::Key::space && !ctrl {
+                st_rc.borrow_mut().space_panning = true;
+                return glib::Propagation::Stop;
+            }
+
+            if ctrl {
+                match key {
+                    gdk::Key::z | gdk::Key::Z if shift => {
+                        let mut st = st_rc.borrow_mut();
+                        if st.doc.redo() { st.invalidate(); st.invalidate_selection(); }
+                        drop(st); cv.queue_draw(); sy_k();
+                        return glib::Propagation::Stop;
+                    }
+                    gdk::Key::z | gdk::Key::Z => {
+                        let mut st = st_rc.borrow_mut();
+                        if st.doc.undo() { st.invalidate(); st.invalidate_selection(); }
+                        drop(st); cv.queue_draw(); sy_k();
+                        return glib::Propagation::Stop;
+                    }
+                    gdk::Key::y | gdk::Key::Y => {
+                        let mut st = st_rc.borrow_mut();
+                        if st.doc.redo() { st.invalidate(); st.invalidate_selection(); }
+                        drop(st); cv.queue_draw(); sy_k();
+                        return glib::Propagation::Stop;
+                    }
+                    gdk::Key::s | gdk::Key::S if shift => { save_as_k(); return glib::Propagation::Stop; }
+                    gdk::Key::s | gdk::Key::S => { save_k(); return glib::Propagation::Stop; }
+                    gdk::Key::o | gdk::Key::O => { open_k(false); return glib::Propagation::Stop; }
+                    gdk::Key::a | gdk::Key::A => {
+                        let mut st = st_rc.borrow_mut();
+                        st.doc.select_all();
+                        st.invalidate_selection();
+                        drop(st); cv.queue_draw(); sy_k();
+                        return glib::Propagation::Stop;
+                    }
+                    gdk::Key::d | gdk::Key::D => {
+                        // Photoshop-standard Ctrl+D Deselect!
+                        let mut st = st_rc.borrow_mut();
+                        st.doc.clear_selection();
+                        st.invalidate();
+                        st.invalidate_selection();
+                        drop(st); cv.queue_draw(); sy_k();
+                        return glib::Propagation::Stop;
+                    }
+                    gdk::Key::c | gdk::Key::C => {
+                        if let Some(buf) = st_rc.borrow().doc.copy_selection() {
+                            if let Ok(png) = buf.to_png_bytes() {
+                                if let Some(disp) = gdk::Display::default() {
+                                    let bytes = glib::Bytes::from_owned(png);
+                                    if let Ok(tex) = gdk::Texture::from_bytes(&bytes) {
+                                        disp.clipboard().set_texture(&tex);
+                                    }
+                                }
+                            }
+                        }
+                        return glib::Propagation::Stop;
+                    }
+                    gdk::Key::x | gdk::Key::X => {
+                        if st_rc.borrow().doc.is_active_layer_locked() {
+                            show_original_protected_dialog(&win_k, st_rc, cv, sy_k.clone());
+                            return glib::Propagation::Stop;
+                        }
+                        let mut st = st_rc.borrow_mut();
+                        if let Some(buf) = st.doc.copy_selection() {
+                            if let Ok(png) = buf.to_png_bytes() {
+                                if let Some(disp) = gdk::Display::default() {
+                                    let bytes = glib::Bytes::from_owned(png);
+                                    if let Ok(tex) = gdk::Texture::from_bytes(&bytes) {
+                                        disp.clipboard().set_texture(&tex);
+                                    }
+                                }
+                            }
+                            let bg = st.color2;
+                            st.doc.delete_selection_pixels(bg);
+                            st.invalidate();
+                        }
+                        drop(st); cv.queue_draw(); sy_k();
+                        return glib::Propagation::Stop;
+                    }
+                    gdk::Key::v | gdk::Key::V => {
+                        if let Some(disp) = gdk::Display::default() {
+                            let st_p = st_rc.clone();
+                            let cv_p = cv.clone();
+                            let sy_p = sy_k.clone();
+                            disp.clipboard().read_texture_async(gio::Cancellable::NONE, move |res| {
+                                if let Ok(Some(tex)) = res {
+                                    let png = tex.save_to_png_bytes();
+                                    if let Ok(buf) = PixelBuffer::from_image_bytes(png.as_ref()) {
+                                        let mut st = st_p.borrow_mut();
+                                        let n = st.doc.layers.len() + 1;
+                                        st.doc.add_image_as_layer(format!("{} {n}", tr(StrKey::Paste)), buf);
+                                        st.invalidate();
+                                        drop(st);
+                                        cv_p.queue_draw();
+                                        sy_p();
+                                    }
+                                }
+                            });
+                        }
+                        return glib::Propagation::Stop;
+                    }
+                    gdk::Key::plus | gdk::Key::equal | gdk::Key::KP_Add => {
+                        let mut st = st_rc.borrow_mut();
+                        st.user_panned_or_zoomed = true;
+                        st.zoom = (st.zoom * 1.25).clamp(0.1, 32.0);
+                        drop(st); cv.queue_draw(); sy_k();
+                        return glib::Propagation::Stop;
+                    }
+                    gdk::Key::minus | gdk::Key::KP_Subtract => {
+                        let mut st = st_rc.borrow_mut();
+                        st.user_panned_or_zoomed = true;
+                        st.zoom = (st.zoom / 1.25).clamp(0.1, 32.0);
+                        drop(st); cv.queue_draw(); sy_k();
+                        return glib::Propagation::Stop;
+                    }
+                    gdk::Key::_0 | gdk::Key::KP_0 => {
+                        let mut st = st_rc.borrow_mut();
+                        st.user_panned_or_zoomed = true;
+                        st.zoom = 1.0; st.pan_x = 0.0; st.pan_y = 0.0;
+                        drop(st); cv.queue_draw(); sy_k();
+                        return glib::Propagation::Stop;
+                    }
+                    _ => {}
+                }
+            } else {
+                match key {
+                    gdk::Key::v | gdk::Key::V => {
+                        for &(t, ref tb) in tbtns_k.iter() {
+                            if t == Tool::Move {
+                                tb.set_active(true);
+                                break;
+                            }
+                        }
+                        return glib::Propagation::Stop;
+                    }
+                    gdk::Key::Up | gdk::Key::Down | gdk::Key::Left | gdk::Key::Right => {
+                        let is_move = st_rc.borrow().tool == Tool::Move;
+                        if is_move {
+                            let step = if shift { 10 } else { 1 };
+                            let (ndx, ndy) = match key {
+                                gdk::Key::Up => (0, -step),
+                                gdk::Key::Down => (0, step),
+                                gdk::Key::Left => (-step, 0),
+                                _ => (step, 0),
+                            };
+                            let mut st = st_rc.borrow_mut();
+                            if let Some(ref mut ov) = st.active_text {
+                                ov.x += ndx as f32;
+                                ov.y += ndy as f32;
+                                drop(st); cv.queue_draw(); sy_k();
+                                return glib::Propagation::Stop;
+                            } else if let Some(ref mut sh) = st.doc.live_shape {
+                                sh.translate(ndx as f32, ndy as f32);
+                                st.invalidate();
+                                drop(st); cv.queue_draw(); sy_k();
+                                return glib::Propagation::Stop;
+                            } else if let Some(ref mut fl) = st.doc.floating {
+                                fl.x += ndx;
+                                fl.y += ndy;
+                                st.invalidate();
+                                drop(st); cv.queue_draw(); sy_k();
+                                return glib::Propagation::Stop;
+                            } else if st.doc.is_active_layer_locked() {
+                                drop(st);
+                                show_original_protected_dialog(&win_k, st_rc, cv, sy_k.clone());
+                                return glib::Propagation::Stop;
+                            } else if st.doc.translate_active_layer(ndx, ndy) {
+                                st.invalidate();
+                                drop(st); cv.queue_draw(); sy_k();
+                                return glib::Propagation::Stop;
+                            }
+                        }
+                    }
+                    gdk::Key::x | gdk::Key::X => {
+                        st_rc.borrow_mut().swap_colors();
+                        cv.queue_draw(); sy_k();
+                        return glib::Propagation::Stop;
+                    }
+                    gdk::Key::bracketleft => {
+                        let mut st = st_rc.borrow_mut();
+                        st.brush_size = (st.brush_size - 2.0).max(1.0);
+                        drop(st); sy_k();
+                        return glib::Propagation::Stop;
+                    }
+                    gdk::Key::bracketright => {
+                        let mut st = st_rc.borrow_mut();
+                        st.brush_size = (st.brush_size + 2.0).min(200.0);
+                        drop(st); sy_k();
+                        return glib::Propagation::Stop;
+                    }
+                    gdk::Key::Delete | gdk::Key::BackSpace => {
+                        if st_rc.borrow().doc.is_active_layer_locked() {
+                            show_original_protected_dialog(&win_k, st_rc, cv, sy_k.clone());
+                            return glib::Propagation::Stop;
+                        }
+                        let mut st = st_rc.borrow_mut();
+                        let bg = st.color2;
+                        if st.doc.delete_selection_pixels(bg) {
+                            st.invalidate();
+                            drop(st); cv.queue_draw(); sy_k();
+                            return glib::Propagation::Stop;
+                        }
+                    }
+                    gdk::Key::Return | gdk::Key::KP_Enter => {
+                        let has_magic = st_rc
+                            .borrow()
+                            .magic_erase_mask
+                            .as_ref()
+                            .and_then(|m| m.bounds())
+                            .is_some();
+                        if has_magic {
+                            magic_erase_k();
+                            return glib::Propagation::Stop;
+                        }
+                        let has_crop = st_rc.borrow().crop_rect.is_some();
+                        if has_crop {
+                            crop_k();
+                            return glib::Propagation::Stop;
+                        }
+                        let mut st = st_rc.borrow_mut();
+                        if st.doc.live_shape.is_some() || st.doc.floating.is_some() {
+                            st.doc.commit_overlays();
+                            st.invalidate();
+                            drop(st); cv.queue_draw(); sy_k();
+                            return glib::Propagation::Stop;
+                        }
+                    }
+                    gdk::Key::Escape => {
+                        let mut st = st_rc.borrow_mut();
+                        st.doc.live_shape = None;
+                        st.doc.clear_selection();
+                        st.crop_rect = None;
+                        st.active_text = None;
+                        st.magic_erase_mask = None;
+                        st.sam_points.clear();
+                        st.invalidate();
+                        st.invalidate_selection();
+                        drop(st); cv.queue_draw(); sy_k();
+                        return glib::Propagation::Stop;
+                    }
+                    _ => {}
+                }
+            }
+            glib::Propagation::Proceed
+        });
+
+        let get_kr = active_tab.clone();
+        key_ctrl.connect_key_released(move |_, key, _, _| {
+            if let Some((st_rc, _, _)) = get_kr() {
+                if key == gdk::Key::space {
+                    st_rc.borrow_mut().space_panning = false;
+                }
+                if matches!(key, gdk::Key::Shift_L | gdk::Key::Shift_R) {
+                    st_rc.borrow_mut().shift_held = false;
+                }
+            }
+        });
+        window.add_controller(key_ctrl);
+    }
+
+    // ---- Unsaved Changes Confirmation Guard across all open tabs ----
+    {
+        let tb_cl = tabs.clone();
+        let save_cl = do_save.clone();
+        let allow_close = Rc::new(RefCell::new(false));
+        window.connect_close_request(move |win| {
+            let any_dirty = tb_cl.borrow().values().any(|td| td.state.borrow().doc.dirty);
+            if *allow_close.borrow() || !any_dirty {
+                return glib::Propagation::Proceed;
+            }
+            let dlg = adw::AlertDialog::new(Some(tr(StrKey::UnsavedTitle)), Some(tr(StrKey::UnsavedBody)));
+            dlg.add_response("cancel", tr(StrKey::Cancel));
+            dlg.add_response("discard", tr(StrKey::Discard));
+            dlg.add_response("save", tr(StrKey::Save));
+            dlg.set_response_appearance("discard", adw::ResponseAppearance::Destructive);
+            dlg.set_response_appearance("save", adw::ResponseAppearance::Suggested);
+            dlg.set_default_response(Some("save"));
+            dlg.set_close_response("cancel");
+
+            let win_c = win.clone();
+            let allow_c = allow_close.clone();
+            let save_c = save_cl.clone();
+            dlg.connect_response(None, move |_, resp| match resp {
+                "discard" => {
+                    *allow_c.borrow_mut() = true;
+                    win_c.close();
+                }
+                "save" => {
+                    save_c();
+                }
+                _ => {}
+            });
+            dlg.present(Some(win));
+            glib::Propagation::Stop
+        });
+    }
+
+    let _ = icons::ICON_BRUSH; // ensure module linked cleanly
+    window
+}
+
+fn add_window_action<F: Fn() + 'static>(win: &adw::ApplicationWindow, name: &str, f: F) {
+    let act = gio::SimpleAction::new(name, None);
+    act.connect_activate(move |_, _| f());
+    win.add_action(&act);
+}

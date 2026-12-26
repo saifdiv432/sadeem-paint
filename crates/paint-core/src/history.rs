@@ -1,0 +1,200 @@
+//! Memory-efficient Tile-based (64x64) + Structural Undo/Redo history stack.
+
+use crate::buffer::PixelBuffer;
+use crate::layer::Layer;
+use std::collections::HashMap;
+
+pub const TILE_SIZE: u32 = 64;
+
+#[derive(Debug, Clone)]
+pub struct TileData {
+    pub tx: u32,
+    pub ty: u32,
+    pub w: u32,
+    pub h: u32,
+    pub pixels: Vec<u8>,
+}
+
+impl TileData {
+    pub fn capture(buf: &PixelBuffer, tx: u32, ty: u32) -> Self {
+        let x0 = tx * TILE_SIZE;
+        let y0 = ty * TILE_SIZE;
+        let w = TILE_SIZE.min(buf.width.saturating_sub(x0));
+        let h = TILE_SIZE.min(buf.height.saturating_sub(y0));
+        let mut pixels = vec![0u8; (w as usize) * (h as usize) * 4];
+        for row in 0..h {
+            let src_start = (((y0 + row) as usize) * (buf.width as usize) + (x0 as usize)) * 4;
+            let dst_start = (row as usize) * (w as usize) * 4;
+            let bytes = (w as usize) * 4;
+            pixels[dst_start..dst_start + bytes]
+                .copy_from_slice(&buf.data[src_start..src_start + bytes]);
+        }
+        Self {
+            tx,
+            ty,
+            w,
+            h,
+            pixels,
+        }
+    }
+
+    pub fn restore(&self, buf: &mut PixelBuffer) {
+        let x0 = self.tx * TILE_SIZE;
+        let y0 = self.ty * TILE_SIZE;
+        if x0 >= buf.width || y0 >= buf.height {
+            return;
+        }
+        let w = self.w.min(buf.width - x0);
+        let h = self.h.min(buf.height - y0);
+        for row in 0..h {
+            let src_start = (row as usize) * (self.w as usize) * 4;
+            let dst_start = (((y0 + row) as usize) * (buf.width as usize) + (x0 as usize)) * 4;
+            let bytes = (w as usize) * 4;
+            buf.data[dst_start..dst_start + bytes]
+                .copy_from_slice(&self.pixels[src_start..src_start + bytes]);
+        }
+    }
+}
+
+/// Active stroke tracker that captures original tiles lazily before they are mutated.
+#[derive(Debug, Clone)]
+pub struct TileTransaction {
+    pub layer_index: usize,
+    pub before_tiles: HashMap<(u32, u32), TileData>,
+}
+
+impl TileTransaction {
+    pub fn new(layer_index: usize) -> Self {
+        Self {
+            layer_index,
+            before_tiles: HashMap::new(),
+        }
+    }
+
+    /// Snapshot all tiles intersecting pixel rect `[x0..=x1, y0..=y1]` before mutation.
+    pub fn touch_rect(&mut self, buf: &PixelBuffer, x0: i32, y0: i32, x1: i32, y1: i32) {
+        if buf.width == 0 || buf.height == 0 {
+            return;
+        }
+        let cx0 = x0.clamp(0, buf.width as i32 - 1) as u32;
+        let cy0 = y0.clamp(0, buf.height as i32 - 1) as u32;
+        let cx1 = x1.clamp(0, buf.width as i32 - 1) as u32;
+        let cy1 = y1.clamp(0, buf.height as i32 - 1) as u32;
+        if cx0 > cx1 || cy0 > cy1 {
+            return;
+        }
+        let tx0 = cx0 / TILE_SIZE;
+        let ty0 = cy0 / TILE_SIZE;
+        let tx1 = cx1 / TILE_SIZE;
+        let ty1 = cy1 / TILE_SIZE;
+        for ty in ty0..=ty1 {
+            for tx in tx0..=tx1 {
+                self.before_tiles
+                    .entry((tx, ty))
+                    .or_insert_with(|| TileData::capture(buf, tx, ty));
+            }
+        }
+    }
+
+    pub fn finish(self, after_buf: &PixelBuffer) -> Option<HistoryEntry> {
+        if self.before_tiles.is_empty() {
+            return None;
+        }
+        let mut before = Vec::with_capacity(self.before_tiles.len());
+        let mut after = Vec::with_capacity(self.before_tiles.len());
+        for ((tx, ty), btile) in self.before_tiles {
+            let atile = TileData::capture(after_buf, tx, ty);
+            if btile.pixels != atile.pixels {
+                before.push(btile);
+                after.push(atile);
+            }
+        }
+        if before.is_empty() {
+            return None;
+        }
+        Some(HistoryEntry::TileDiff {
+            layer_index: self.layer_index,
+            before,
+            after,
+        })
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct DocumentSnapshot {
+    pub width: u32,
+    pub height: u32,
+    pub layers: Vec<Layer>,
+    pub active_layer: usize,
+}
+
+#[derive(Debug, Clone)]
+pub enum HistoryEntry {
+    TileDiff {
+        layer_index: usize,
+        before: Vec<TileData>,
+        after: Vec<TileData>,
+    },
+    FullSnapshot {
+        before: DocumentSnapshot,
+        after: DocumentSnapshot,
+    },
+}
+
+#[derive(Debug, Clone)]
+pub struct HistoryStack {
+    undo: Vec<HistoryEntry>,
+    redo: Vec<HistoryEntry>,
+    max_entries: usize,
+}
+
+impl HistoryStack {
+    pub fn new(max_entries: usize) -> Self {
+        Self {
+            undo: Vec::new(),
+            redo: Vec::new(),
+            max_entries: max_entries.max(8),
+        }
+    }
+
+    pub fn push(&mut self, entry: HistoryEntry) {
+        self.redo.clear();
+        self.undo.push(entry);
+        if self.undo.len() > self.max_entries {
+            self.undo.remove(0);
+        }
+    }
+
+    pub fn can_undo(&self) -> bool {
+        !self.undo.is_empty()
+    }
+
+    pub fn can_redo(&self) -> bool {
+        !self.redo.is_empty()
+    }
+
+    pub fn undo_len(&self) -> usize {
+        self.undo.len()
+    }
+
+    pub fn redo_len(&self) -> usize {
+        self.redo.len()
+    }
+
+    pub fn clear(&mut self) {
+        self.undo.clear();
+        self.redo.clear();
+    }
+
+    pub fn pop_undo(&mut self) -> Option<HistoryEntry> {
+        let e = self.undo.pop()?;
+        self.redo.push(e.clone());
+        Some(e)
+    }
+
+    pub fn pop_redo(&mut self) -> Option<HistoryEntry> {
+        let e = self.redo.pop()?;
+        self.undo.push(e.clone());
+        Some(e)
+    }
+}
