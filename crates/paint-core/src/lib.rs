@@ -1562,6 +1562,14 @@ mod tests {
         assert_eq!(move_doc.layers[0].buffer.get_pixel(10, 10), Rgba::TRANSPARENT);
         assert!(move_doc.undo());
         assert_eq!(move_doc.layers[0].buffer.get_pixel(10, 10), Rgba::SADEEM_BURGUNDY);
+
+        // PDF & SVG export bytes validation
+        let pdf_bytes = doc.composite().encode_format("pdf", 90).unwrap();
+        assert!(pdf_bytes.starts_with(b"%PDF-1.4"));
+        assert!(pdf_bytes.ends_with(b"%%EOF\n"));
+        let svg_bytes = doc.composite().encode_format("svg", 90).unwrap();
+        let svg_str = String::from_utf8(svg_bytes).unwrap();
+        assert!(svg_str.contains("<svg") && svg_str.contains("data:image/png;base64,"));
     }
 
     #[test]

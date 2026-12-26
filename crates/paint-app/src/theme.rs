@@ -1,6 +1,7 @@
-//! Sadeem OS 45 calm Libadwaita CSS styling for Sadeem Paint v2.
-//! Burgundy (#7a1c33) is strictly reserved for primary actions and subtle focus rings.
-//! Active tools, layers, tabs, cards, and backdrops remain calm neutral Libadwaita grays.
+//! Sadeem OS 45 calm Libadwaita CSS styling for Sadeem Paint v1.2.
+//! Unified Libadwaita proportions (8px radius, 30px bar height across all toolbar/header controls;
+//! floating canvas docks use 999px frosted pills). Burgundy (#7a1c33) is strictly reserved for
+//! primary confirmation actions and subtle active focus rings.
 
 use gtk4::gdk::Display;
 use gtk4::{CssProvider, STYLE_PROVIDER_PRIORITY_APPLICATION};
@@ -13,10 +14,10 @@ pub const SADEEM_PAINT_CSS: &str = r#"
 .sadeem-primary-btn {
     background-color: #7a1c33;
     color: #ffffff;
-    border-radius: 9999px;
+    border-radius: 8px;
     font-weight: 600;
-    padding: 4px 14px;
-    min-height: 28px;
+    padding: 3px 13px;
+    min-height: 30px;
 }
 .sadeem-primary-btn:hover {
     background-color: #8f223d;
@@ -26,9 +27,56 @@ pub const SADEEM_PAINT_CSS: &str = r#"
 }
 
 .sadeem-pill-btn {
-    border-radius: 9999px;
-    padding: 4px 12px;
+    border-radius: 8px;
+    padding: 3px 11px;
+    min-height: 30px;
+}
+
+.sadeem-pill-btn > button {
+    border-radius: 8px;
+    min-height: 30px;
+    padding: 3px 11px;
+}
+
+.sadeem-menu-bar {
+    background-color: @headerbar_bg_color;
+    border-bottom: 1px solid alpha(@borders, 0.55);
+    padding: 2px 8px;
+}
+
+.sadeem-menu-bar menubutton > button {
+    border-radius: 6px;
+    padding: 2px 10px;
+    min-height: 26px;
+    font-weight: 500;
+    font-size: 0.93em;
+}
+
+.sadeem-tab-strip {
+    background-color: alpha(@window_fg_color, 0.04);
+    border-bottom: 1px solid alpha(@borders, 0.65);
+    padding: 4px 8px;
+}
+
+.sadeem-tab-pill {
+    border-radius: 8px;
+    padding: 2px 6px 2px 10px;
     min-height: 28px;
+    background-color: transparent;
+    border: 1px solid transparent;
+}
+.sadeem-tab-pill:hover {
+    background-color: alpha(@window_fg_color, 0.07);
+}
+.sadeem-tab-pill-active {
+    background-color: @window_bg_color;
+    border: 1px solid alpha(@window_fg_color, 0.16);
+}
+.sadeem-tab-close {
+    min-width: 20px;
+    min-height: 20px;
+    padding: 0;
+    border-radius: 6px;
 }
 
 .sadeem-context-bar {
@@ -36,11 +84,24 @@ pub const SADEEM_PAINT_CSS: &str = r#"
     border-bottom: 1px solid alpha(@borders, 0.7);
     padding: 5px 10px;
 }
+.sadeem-context-bar button,
+.sadeem-context-bar menubutton > button,
+.sadeem-context-bar dropdown > button {
+    border-radius: 8px;
+    min-height: 30px;
+}
 
-.sadeem-selection-banner {
-    background-color: alpha(@window_fg_color, 0.08);
-    border-bottom: 1px solid alpha(@borders, 0.7);
-    padding: 4px 12px;
+.sadeem-bottom-dock {
+    background-color: alpha(@window_bg_color, 0.95);
+    border: 1px solid alpha(@window_fg_color, 0.18);
+    border-radius: 14px;
+    padding: 6px 10px;
+    box-shadow: 0 6px 22px alpha(black, 0.34);
+}
+.sadeem-bottom-dock button {
+    border-radius: 8px;
+    min-height: 30px;
+    padding: 3px 12px;
 }
 
 .sadeem-tool-rail {
@@ -102,7 +163,7 @@ pub const SADEEM_PAINT_CSS: &str = r#"
 }
 
 .sadeem-layer-row {
-    border-radius: 10px;
+    border-radius: 8px;
     padding: 5px 7px;
     margin: 2px 6px;
 }
@@ -132,7 +193,7 @@ pub const SADEEM_PAINT_CSS: &str = r#"
 }
 
 .sadeem-ai-overlay-pill {
-    background-color: alpha(@window_bg_color, 0.94);
+    background-color: alpha(@window_bg_color, 0.95);
     border: 1px solid alpha(@window_fg_color, 0.18);
     border-radius: 999px;
     padding: 10px 22px;

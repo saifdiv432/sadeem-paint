@@ -336,6 +336,19 @@ pub enum StrKey {
     TransformLayer,
     ScalePercent,
     RotationDeg,
+    // v5 Horizontal Menus, Custom Localized Tabs, PDF/SVG, Native Print, Bottom Action Dock
+    CloseTab,
+    MenuAi,
+    Print,
+    PrintLayoutTab,
+    PrintScaleMode,
+    PrintFitPage,
+    PrintFillPage,
+    PrintOriginalSize,
+    PrintCenterPage,
+    PrintDone,
+    PdfDocument,
+    SvgDocument,
 }
 
 impl StrKey {
@@ -402,6 +415,10 @@ impl StrKey {
         StrKey::ExportQuality, StrKey::ExportScale, StrKey::EstimatedSize,
         StrKey::EditableProjectOra, StrKey::TransformLayer, StrKey::ScalePercent,
         StrKey::RotationDeg,
+        StrKey::CloseTab, StrKey::MenuAi, StrKey::Print, StrKey::PrintLayoutTab,
+        StrKey::PrintScaleMode, StrKey::PrintFitPage, StrKey::PrintFillPage,
+        StrKey::PrintOriginalSize, StrKey::PrintCenterPage, StrKey::PrintDone,
+        StrKey::PdfDocument, StrKey::SvgDocument,
     ];
 }
 
@@ -1589,6 +1606,66 @@ pub fn tr_lang(lang: Lang, key: StrKey) -> &'static str {
             "Rotation (°)", "التدوير (°)", "Rotation (°)", "Rotación (°)", "Drehung (°)", "Döndürme (°)",
             "Поворот (°)", "Rotação (°)", "Rotazione (°)", "旋转 (°)", "घुमाव (°)", "گھماؤ (°)",
             "Putaran (°)", "Rotasi (°)", "چرخش (°)", "څرخول (°)", "Aylantirish (°)", "Aýlamak (°)",
+        ],
+        StrKey::CloseTab => [
+            "Close Tab", "إغلاق اللسان", "Fermer l'onglet", "Cerrar pestaña", "Tab schließen", "Sekmeyi Kapat",
+            "Закрыть вкладку", "Fechar aba", "Chiudi scheda", "关闭标签页", "टैब बंद करें", "ٹیب بند کریں",
+            "Tutup Tab", "Tutup Tab", "بستن زبانه", "ټب بندول", "Varaqni yopish", "Bölümi ýap",
+        ],
+        StrKey::MenuAi => [
+            "AI", "الذكاء الاصطناعي", "IA", "IA", "KI", "Yapay Zekâ",
+            "ИИ", "IA", "IA", "AI 智能", "AI", "مصنوعی ذہانت",
+            "AI", "AI", "هوش مصنوعی", "ځیرکتیا (AI)", "AI", "AI",
+        ],
+        StrKey::Print => [
+            "Print…", "طباعة…", "Imprimer…", "Imprimir…", "Drucken…", "Yazdır…",
+            "Печать…", "Imprimir…", "Stampa…", "打印…", "प्रिंट करें…", "پرنٹ کریں…",
+            "Cetak…", "Cetak…", "چاپ…", "چاپول…", "Chop etish…", "Çap et…",
+        ],
+        StrKey::PrintLayoutTab => [
+            "Image Layout", "تخطيط الصورة", "Mise en page", "Diseño de imagen", "Bildlayout", "Görüntü Düzeni",
+            "Макет изображения", "Layout da imagem", "Layout immagine", "图像布局", "छवि लेआउट", "تصویر کی ترتیب",
+            "Susun Atur Imej", "Tata Letak Gambar", "چیدمان تصویر", "د انځور جوړښت", "Rasm joylashuvi", "Surat ýerleşişi",
+        ],
+        StrKey::PrintScaleMode => [
+            "Scaling", "التحجيم", "Mise à l'échelle", "Escala", "Skalierung", "Ölçekleme",
+            "Масштабирование", "Escala", "Scala", "缩放模式", "स्केलिंग", "پیمانہ",
+            "Penskalaan", "Penskalaan", "مقیاس‌بندی", "کچه تنظیمول", "Masshtablash", "Ölçeglemek",
+        ],
+        StrKey::PrintFitPage => [
+            "Fit to Page", "ملاءمة للصفحة", "Ajuster à la page", "Ajustar a la página", "An Seite anpassen", "Sayfaya Sığdır",
+            "По размеру страницы", "Ajustar à página", "Adatta alla pagina", "适应页面", "पृष्ठ में फ़िट करें", "صفحے کے مطابق",
+            "Muat ke Halaman", "Sesuaikan Halaman", "تطبیق با صفحه", "له پاڼې سره برابرول", "Sahifaga moslash", "Sahypa sygdyrmak",
+        ],
+        StrKey::PrintFillPage => [
+            "Fill Page (Crop Edges)", "ملء الصفحة بالكامل", "Remplir la page", "Rellenar página", "Seite ausfüllen", "Sayfayı Doldur",
+            "Заполнить страницу", "Preencher página", "Riempi pagina", "填满页面", "पृष्ठ भरें", "پورا صفحہ بھریں",
+            "Penuhkan Halaman", "Penuhi Halaman", "پر کردن صفحه", "پاڼه ډکول", "Sahifani toʻldirish", "Sahypany doldurmak",
+        ],
+        StrKey::PrintOriginalSize => [
+            "Original Size (100%)", "الحجم الأصلي (100%)", "Taille réelle (100%)", "Tamaño original (100%)", "Originalgröße (100%)", "Orijinal Boyut (%100)",
+            "Исходный размер (100%)", "Tamanho original (100%)", "Dimensioni originali (100%)", "原始尺寸 (100%)", "मूल आकार (100%)", "اصل سائز (100%)",
+            "Saiz Asal (100%)", "Ukuran Asli (100%)", "اندازه اصلی (۱۰۰٪)", "اصلي کچه (۱۰۰٪)", "Asl oʻlcham (100%)", "Asyl ölçeg (100%)",
+        ],
+        StrKey::PrintCenterPage => [
+            "Center image on page", "توسيط الصورة في الصفحة", "Centrer l'image", "Centrar imagen", "Bild zentrieren", "Görüntüyü ortala",
+            "Центрировать на странице", "Centralizar imagem", "Centra immagine", "居中打印", "पृष्ठ के केंद्र में रखें", "صفحے کے درمیان رکھیں",
+            "Tengahkan imej", "Tengahkan gambar", "وسط‌چین کردن تصویر", "انځور په منځ کې ایښودل", "Rasmni markazlashtirish", "Suraty ortalaşdyrmak",
+        ],
+        StrKey::PrintDone => [
+            "Sent to printer", "تم الإرسال إلى الطابعة", "Envoyé à l'imprimante", "Enviado a la impresora", "An Drucker gesendet", "Yazıcıya gönderildi",
+            "Отправлено на печать", "Enviado para impressora", "Inviato alla stampante", "已发送至打印机", "प्रिंटर पर भेजा गया", "پرنٹر کو بھیج دیا گیا",
+            "Dihantar ke pencetak", "Dikirim ke pencetak", "به چاپگر ارسال شد", "چاپګر ته واستول شو", "Printerga yuborildi", "Çap enjamyna iberildi",
+        ],
+        StrKey::PdfDocument => [
+            "PDF Document (.pdf)", "مستند PDF للطباعة والمشاركة (.pdf)", "Document PDF (.pdf)", "Documento PDF (.pdf)", "PDF-Dokument (.pdf)", "PDF Belgesi (.pdf)",
+            "Документ PDF (.pdf)", "Documento PDF (.pdf)", "Documento PDF (.pdf)", "PDF 文档 (.pdf)", "PDF दस्तावेज़ (.pdf)", "PDF دستاویز (.pdf)",
+            "Dokumen PDF (.pdf)", "Dokumen PDF (.pdf)", "سند PDF (.pdf)", "د PDF سند (.pdf)", "PDF hujjat (.pdf)", "PDF resminama (.pdf)",
+        ],
+        StrKey::SvgDocument => [
+            "SVG Scalable Image (.svg)", "صورة SVG متجهية التغليف (.svg)", "Image SVG (.svg)", "Imagen SVG (.svg)", "SVG-Grafik (.svg)", "SVG Görüntüsü (.svg)",
+            "Изображение SVG (.svg)", "Imagem SVG (.svg)", "Immagine SVG (.svg)", "SVG 图像 (.svg)", "SVG छवि (.svg)", "SVG تصویر (.svg)",
+            "Imej SVG (.svg)", "Gambar SVG (.svg)", "تصویر SVG (.svg)", "د SVG انځور (.svg)", "SVG rasm (.svg)", "SVG surat (.svg)",
         ],
     };
     table[idx]

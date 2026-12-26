@@ -305,18 +305,28 @@ fn sigmoid(x: f32) -> f32 {
 }
 
 /// 1. Studio AI Background Removal (`IS-Net` at 1024×1024 OR `Silueta` at 320×320).
-/// Automatically handles model-specific normalization & logits/probability ranges, returning a 256-level Layer Mask.
+/// Automatically crops to `non_transparent_bounds()` FIRST so imported layers placed on larger
+/// transparent canvases get full 1024px resolution without black-void distortion!
 pub fn compute_ai_foreground_mask_for(
     src: &PixelBuffer,
     model_kind: AiBgModel,
     model_file: &Path,
 ) -> Result<PixelBuffer, String> {
+    let Some((bx, by, bw, bh)) = src.non_transparent_bounds() else {
+        return Ok(PixelBuffer::new(src.width, src.height, Rgba::WHITE));
+    };
+    let active_patch = if bx == 0 && by == 0 && bw == src.width && bh == src.height {
+        src.clone()
+    } else {
+        src.crop(bx, by, bw, bh)
+    };
+
     let (sz, input_data) = match model_kind {
         AiBgModel::IsNetGeneral => (
             1024usize,
-            prepare_centered_nchw(src, 1024, [0.5, 0.5, 0.5], [1.0, 1.0, 1.0]),
+            prepare_centered_nchw(&active_patch, 1024, [0.5, 0.5, 0.5], [1.0, 1.0, 1.0]),
         ),
-        _ => (320usize, prepare_imagenet_nchw(src, 320)),
+        _ => (320usize, prepare_imagenet_nchw(&active_patch, 320)),
     };
     let dims = [1i64, 3, sz as i64, sz as i64];
     let outs = run_ort(model_file, &[("", &input_data, &dims)], 1)?;
@@ -361,7 +371,7 @@ pub fn compute_ai_foreground_mask_for(
             } else {
                 ((probs[y * sz + x] - pmin) / span).clamp(0.0, 1.0)
             };
-            // Tighten faint background halo (< 0.10 -> 0) while preserving smooth anti-aliased hair edges
+            // Tighten faint background halo (< 0.10 -> 0) while preserving smooth anti-aliased hair/foliage edges
             let crisp = if v < 0.10 {
                 0.0
             } else if v > 0.93 {
@@ -374,7 +384,18 @@ pub fn compute_ai_foreground_mask_for(
         }
     }
 
-    Ok(mask_small.scale(src.width, src.height, ResizeFilter::Bilinear))
+    let patch_mask = mask_small.scale(bw, bh, ResizeFilter::Bilinear);
+    if bx == 0 && by == 0 && bw == src.width && bh == src.height {
+        Ok(patch_mask)
+    } else {
+        let mut full_mask = PixelBuffer::new(src.width, src.height, Rgba::BLACK);
+        for y in 0..bh {
+            for x in 0..bw {
+                full_mask.set_pixel(bx + x, by + y, patch_mask.get_pixel(x, y));
+            }
+        }
+        Ok(full_mask)
+    }
 }
 
 /// Foreground Color Decontamination (Edge Defringe):
@@ -465,9 +486,8 @@ pub fn compute_ai_foreground_mask(
     compute_ai_foreground_mask_for(src, kind, model_file)
 }
 
-/// 2. Magic Eraser / Object Removal (`LaMa` Inpainting, 512×512 aspect-preserving context window).
-/// Pads non-square patches with edge replication, dilates the mask cleanly in 512px space so zero
-/// object-outline remnants leak into LaMa, and feather-blends ONLY inside the erased region.
+/// 2. Magic Eraser / Object Removal (`LaMa` Inpainting, 512×512 with Border-Snap,
+/// Background Context Ring Padding, and 2-Pass Progressive Inward Refinement for huge holes!).
 pub fn compute_lama_inpaint(
     src: &PixelBuffer,
     erase_mask: &SelectionMask,
@@ -498,44 +518,129 @@ pub fn compute_lama_inpaint(
         }
     }
 
-    // Pad to a square canvas using edge replication so LaMa Fourier convolutions see undistorted aspect ratio!
-    let sq = crop_w.max(crop_h);
+    // Border-Snap: if painted mask comes within 14px of an image edge, snap it all the way to the edge
+    // so thin 2px clothing/object slivers never stay trapped on the border and poison LaMa!
+    let snap = 14u32.min(crop_w / 6).min(crop_h / 6);
+    if snap > 0 {
+        for x in 0..crop_w {
+            if (0..snap).any(|y| mask_patch.get_pixel(x, y).r >= 128) {
+                for y in 0..snap {
+                    mask_patch.set_pixel(x, y, Rgba::WHITE);
+                }
+            }
+            if ((crop_h - snap)..crop_h).any(|y| mask_patch.get_pixel(x, y).r >= 128) {
+                for y in (crop_h - snap)..crop_h {
+                    mask_patch.set_pixel(x, y, Rgba::WHITE);
+                }
+            }
+        }
+        for y in 0..crop_h {
+            if (0..snap).any(|x| mask_patch.get_pixel(x, y).r >= 128) {
+                for x in 0..snap {
+                    mask_patch.set_pixel(x, y, Rgba::WHITE);
+                }
+            }
+            if ((crop_w - snap)..crop_w).any(|x| mask_patch.get_pixel(x, y).r >= 128) {
+                for x in (crop_w - snap)..crop_w {
+                    mask_patch.set_pixel(x, y, Rgba::WHITE);
+                }
+            }
+        }
+    }
+
+    // Compute average unmasked background color along each edge for clean outer context ring padding
+    let mut bg_r = 0.0f64;
+    let mut bg_g = 0.0f64;
+    let mut bg_b = 0.0f64;
+    let mut bg_cnt = 0.0f64;
+    for y in (0..crop_h).step_by(2) {
+        for x in (0..crop_w).step_by(2) {
+            if mask_patch.get_pixel(x, y).r < 128 {
+                let p = patch.get_pixel(x, y);
+                if p.a > 128 {
+                    bg_r += p.r as f64;
+                    bg_g += p.g as f64;
+                    bg_b += p.b as f64;
+                    bg_cnt += 1.0;
+                }
+            }
+        }
+    }
+    let avg_bg = if bg_cnt > 0.0 {
+        Rgba::rgb(
+            (bg_r / bg_cnt).round().clamp(0.0, 255.0) as u8,
+            (bg_g / bg_cnt).round().clamp(0.0, 255.0) as u8,
+            (bg_b / bg_cnt).round().clamp(0.0, 255.0) as u8,
+        )
+    } else {
+        Rgba::rgb(128, 128, 128)
+    };
+
+    // Add an unmasked outer background context ring (~10% of side) around ALL 4 sides so the hole
+    // NEVER touches the 512×512 tensor boundary (prevents LaMa's zero-padded borders from smearing gray!).
+    let ring = ((crop_w.max(crop_h) as f32 * 0.11).round() as u32).clamp(24, 96);
+    let sq = crop_w.max(crop_h) + ring * 2;
     let off_x = (sq - crop_w) / 2;
     let off_y = (sq - crop_h) / 2;
-    let mut sq_img = PixelBuffer::new(sq, sq, Rgba::BLACK);
+    let mut sq_img = PixelBuffer::new(sq, sq, avg_bg);
     let mut sq_msk = PixelBuffer::new(sq, sq, Rgba::BLACK);
+
+    // Precompute nearest unmasked pixel color on each row/column for natural directional context padding
     for y in 0..sq {
         let sy = y.saturating_sub(off_y).min(crop_h - 1);
         for x in 0..sq {
             let sx = x.saturating_sub(off_x).min(crop_w - 1);
-            sq_img.set_pixel(x, y, patch.get_pixel(sx, sy));
-            if x >= off_x && x < off_x + crop_w && y >= off_y && y < off_y + crop_h {
+            let inside = x >= off_x && x < off_x + crop_w && y >= off_y && y < off_y + crop_h;
+            if inside {
+                sq_img.set_pixel(x, y, patch.get_pixel(x - off_x, y - off_y));
                 sq_msk.set_pixel(x, y, mask_patch.get_pixel(x - off_x, y - off_y));
+            } else {
+                // Only copy edge pixel into outer context ring if that edge pixel is NOT masked!
+                let p = if mask_patch.get_pixel(sx, sy).r < 128 {
+                    patch.get_pixel(sx, sy)
+                } else {
+                    // Search horizontally on the same row for nearest unmasked background pixel
+                    let mut found = avg_bg;
+                    let mut best_d = u32::MAX;
+                    for tx in (0..crop_w).step_by(3) {
+                        if mask_patch.get_pixel(tx, sy).r < 128 {
+                            let d = tx.abs_diff(sx);
+                            if d < best_d {
+                                best_d = d;
+                                found = patch.get_pixel(tx, sy);
+                            }
+                        }
+                    }
+                    found
+                };
+                sq_img.set_pixel(x, y, p);
             }
         }
     }
 
     let sz = 512usize;
     let patch_512 = sq_img.scale(sz as u32, sz as u32, ResizeFilter::Bilinear);
-    // Dilate in 512px model space by 7px so thin object edges/shadows are completely covered!
     let raw_mask_512 = sq_msk.scale(sz as u32, sz as u32, ResizeFilter::Nearest);
-    let mask_512 = dilate_mask_buf(&raw_mask_512, 7);
+    let mask_512 = dilate_mask_buf(&raw_mask_512, 8);
 
     let plane = sz * sz;
     let mut img_in = vec![0.0f32; 3 * plane];
     let mut msk_in = vec![0.0f32; plane];
+    let mut mask_pixels = 0usize;
     for y in 0..sz {
         for x in 0..sz {
             let p = patch_512.get_pixel(x as u32, y as u32);
             let m = mask_512.get_pixel(x as u32, y as u32).r;
             let idx = y * sz + x;
             let is_hole = m >= 128;
-            msk_in[idx] = if is_hole { 1.0 } else { 0.0 };
             if is_hole {
+                mask_pixels += 1;
+                msk_in[idx] = 1.0;
                 img_in[idx] = 0.0;
                 img_in[plane + idx] = 0.0;
                 img_in[2 * plane + idx] = 0.0;
             } else {
+                msk_in[idx] = 0.0;
                 img_in[idx] = p.r as f32 / 255.0;
                 img_in[plane + idx] = p.g as f32 / 255.0;
                 img_in[2 * plane + idx] = p.b as f32 / 255.0;
@@ -545,32 +650,62 @@ pub fn compute_lama_inpaint(
 
     let img_dims = [1i64, 3, sz as i64, sz as i64];
     let msk_dims = [1i64, 1, sz as i64, sz as i64];
-    let outs = run_ort(
-        model_file,
-        &[("image", &img_in, &img_dims), ("mask", &msk_in, &msk_dims)],
-        1,
-    )?;
-    let out_raw = &outs[0].data;
-    if out_raw.len() < 3 * plane {
-        return Err("Unexpected LaMa output tensor size".to_string());
-    }
 
-    // Check global max across the ENTIRE output tensor (never just top rows!)
-    let mut max_o = 0.0f32;
-    for &v in out_raw.iter().step_by(31) {
-        if v.is_finite() {
-            max_o = max_o.max(v);
+    // Progressive 2-pass inward inpainting when hole covers >14% of the 512x512 canvas!
+    let passes = if mask_pixels > (plane * 14) / 100 { 2 } else { 1 };
+    let mut final_raw: Vec<f32> = Vec::new();
+    let mut scale_255 = 1.0f32;
+
+    for pass in 0..passes {
+        let outs = run_ort(
+            model_file,
+            &[("image", &img_in, &img_dims), ("mask", &msk_in, &msk_dims)],
+            1,
+        )?;
+        let out_raw = &outs[0].data;
+        if out_raw.len() < 3 * plane {
+            return Err("Unexpected LaMa output tensor size".to_string());
+        }
+        let mut max_o = 0.0f32;
+        for &v in out_raw.iter().step_by(31) {
+            if v.is_finite() {
+                max_o = max_o.max(v);
+            }
+        }
+        scale_255 = if max_o <= 1.5 { 255.0 } else { 1.0 };
+
+        if pass + 1 < passes {
+            // Shrink mask inward by 36px, keeping the crisp outer reconstructed ring as known context for Pass 2!
+            let shrunk = erode_float_mask(&msk_in, sz, 36);
+            let mut rem = 0usize;
+            for i in 0..plane {
+                if msk_in[i] > 0.5 && shrunk[i] < 0.5 {
+                    img_in[i] = (out_raw[i] * scale_255 / 255.0).clamp(0.0, 1.0);
+                    img_in[plane + i] = (out_raw[plane + i] * scale_255 / 255.0).clamp(0.0, 1.0);
+                    img_in[2 * plane + i] =
+                        (out_raw[2 * plane + i] * scale_255 / 255.0).clamp(0.0, 1.0);
+                }
+                if shrunk[i] > 0.5 {
+                    rem += 1;
+                }
+            }
+            if rem < 128 {
+                final_raw = out_raw.clone();
+                break;
+            }
+            msk_in = shrunk;
+        } else {
+            final_raw = out_raw.clone();
         }
     }
-    let scale_255 = if max_o <= 1.5 { 255.0 } else { 1.0 };
 
     let mut out_512 = PixelBuffer::new(sz as u32, sz as u32, Rgba::BLACK);
     for y in 0..sz {
         for x in 0..sz {
             let idx = y * sz + x;
-            let r = (out_raw[idx] * scale_255).round().clamp(0.0, 255.0) as u8;
-            let g = (out_raw[plane + idx] * scale_255).round().clamp(0.0, 255.0) as u8;
-            let b = (out_raw[2 * plane + idx] * scale_255).round().clamp(0.0, 255.0) as u8;
+            let r = (final_raw[idx] * scale_255).round().clamp(0.0, 255.0) as u8;
+            let g = (final_raw[plane + idx] * scale_255).round().clamp(0.0, 255.0) as u8;
+            let b = (final_raw[2 * plane + idx] * scale_255).round().clamp(0.0, 255.0) as u8;
             out_512.set_pixel(x as u32, y as u32, Rgba::rgb(r, g, b));
         }
     }
@@ -606,6 +741,40 @@ pub fn compute_lama_inpaint(
         }
     }
     Ok(result)
+}
+
+fn erode_float_mask(mask: &[f32], sz: usize, radius: i32) -> Vec<f32> {
+    let mut out = vec![0.0f32; sz * sz];
+    let szi = sz as i32;
+    for y in 0..szi {
+        for x in 0..szi {
+            let idx = (y as usize) * sz + (x as usize);
+            if mask[idx] < 0.5 {
+                continue;
+            }
+            let mut all_inside = true;
+            let mut dy = -radius;
+            while dy <= radius && all_inside {
+                let ny = y + dy;
+                if ny >= 0 && ny < szi {
+                    let mut dx = -radius;
+                    while dx <= radius {
+                        let nx = x + dx;
+                        if nx >= 0 && nx < szi && mask[(ny as usize) * sz + (nx as usize)] < 0.5 {
+                            all_inside = false;
+                            break;
+                        }
+                        dx += 4;
+                    }
+                }
+                dy += 4;
+            }
+            if all_inside {
+                out[idx] = 1.0;
+            }
+        }
+    }
+    out
 }
 
 fn dilate_mask_buf(mask: &PixelBuffer, radius: i32) -> PixelBuffer {

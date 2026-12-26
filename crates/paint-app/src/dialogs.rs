@@ -5,13 +5,15 @@
 //! - Hybrid Local AI Background Removal (ONNX U2-Net-P / Silueta + Instant Mask)
 //! - Resize & Skew + New Canvas
 
+use crate::canvas::buffer_to_cairo_surface;
 use crate::i18n::{tr, StrKey};
 use crate::state::AppState;
 use gtk4::glib;
 use gtk4::prelude::*;
 use gtk4::{
     Align, Box as GtkBox, Button, CheckButton, DropDown, DrawingArea, FileDialog, FileFilter, Grid,
-    Label, Orientation, ProgressBar, Scale, SpinButton, StringList, Switch,
+    Label, Orientation, PrintOperation, PrintOperationAction, PrintOperationResult, ProgressBar,
+    Scale, SpinButton, StringList, Switch,
 };
 use gtk4::gio;
 use libadwaita as adw;
@@ -1250,7 +1252,9 @@ pub fn show_export_dialog(
         ("PNG — Lossless + Alpha (.png)", "png"),
         ("JPEG — Photo (.jpg)", "jpg"),
         ("WebP — Modern Web (.webp)", "webp"),
+        (tr(StrKey::PdfDocument), "pdf"),
         ("TIFF — Print Lossless (.tiff)", "tiff"),
+        (tr(StrKey::SvgDocument), "svg"),
         ("BMP — Uncompressed (.bmp)", "bmp"),
         ("GIF (.gif)", "gif"),
         ("ICO — Icon (.ico)", "ico"),
@@ -1326,9 +1330,9 @@ pub fn show_export_dialog(
         let comp = comp_rc.clone();
         Rc::new(move || {
             let ext = exts.get(f_dd.selected() as usize).copied().unwrap_or("png");
-            let is_jpg = ext == "jpg";
-            lq.set_visible(is_jpg);
-            sq.set_visible(is_jpg);
+            let show_q = ext == "jpg" || ext == "pdf";
+            lq.set_visible(show_q);
+            sq.set_visible(show_q);
             if ext == "ora" {
                 le.set_text(tr(StrKey::EditableProjectOra));
                 return;
@@ -1617,6 +1621,158 @@ pub fn show_transform_layer_dialog(
         on_sync();
     });
     dlg.present(Some(win));
+}
+
+/// Native Full Print Dialog (`Ctrl+P`) using `gtk4::PrintOperation`:
+/// Full CUPS printer list, Print to PDF, Copies, Paper Size (A4/A3/Letter/4×6), Orientation, Margins,
+/// Print Preview + a custom localized "Image Layout" tab (Fit / Fill / Original / Custom Scale % / Center)!
+pub fn show_print_dialog(
+    win: &adw::ApplicationWindow,
+    toast_overlay: &adw::ToastOverlay,
+    state: Rc<RefCell<AppState>>,
+) {
+    let comp_buf = {
+        let mut st = state.borrow_mut();
+        st.commit_active_text();
+        st.doc.commit_overlays();
+        st.doc.composite()
+    };
+    let buf_rc = Rc::new(comp_buf);
+
+    let op = PrintOperation::new();
+    op.set_n_pages(1);
+    op.set_job_name("Sadeem Paint");
+    op.set_use_full_page(false);
+    op.set_custom_tab_label(Some(tr(StrKey::PrintLayoutTab)));
+
+    let scale_mode: Rc<RefCell<u32>> = Rc::new(RefCell::new(0)); // 0=Fit, 1=Fill, 2=Original, 3=Custom%
+    let custom_pct: Rc<RefCell<f64>> = Rc::new(RefCell::new(100.0));
+    let center_page: Rc<RefCell<bool>> = Rc::new(RefCell::new(true));
+
+    {
+        let sm = scale_mode.clone();
+        let cp = custom_pct.clone();
+        let ct = center_page.clone();
+        op.connect_create_custom_widget(move |_| {
+            let bx = GtkBox::new(Orientation::Vertical, 12);
+            bx.set_margin_top(16);
+            bx.set_margin_bottom(16);
+            bx.set_margin_start(18);
+            bx.set_margin_end(18);
+
+            let grid = Grid::new();
+            grid.set_row_spacing(10);
+            grid.set_column_spacing(12);
+
+            let dd = DropDown::new(
+                Some(StringList::new(&[
+                    tr(StrKey::PrintFitPage),
+                    tr(StrKey::PrintFillPage),
+                    tr(StrKey::PrintOriginalSize),
+                    tr(StrKey::ScalePercent),
+                ])),
+                gtk4::Expression::NONE,
+            );
+            dd.set_selected(*sm.borrow());
+            dd.set_hexpand(true);
+
+            let sp_pct = SpinButton::with_range(10.0, 400.0, 5.0);
+            sp_pct.set_value(*cp.borrow());
+            sp_pct.set_sensitive(*sm.borrow() == 3);
+
+            let chk_center = CheckButton::with_label(tr(StrKey::PrintCenterPage));
+            chk_center.set_active(*ct.borrow());
+
+            {
+                let sm_c = sm.clone();
+                let sp_c = sp_pct.clone();
+                dd.connect_selected_notify(move |d| {
+                    let sel = d.selected();
+                    *sm_c.borrow_mut() = sel;
+                    sp_c.set_sensitive(sel == 3);
+                });
+            }
+            {
+                let cp_c = cp.clone();
+                sp_pct.connect_value_changed(move |s| {
+                    *cp_c.borrow_mut() = s.value();
+                });
+            }
+            {
+                let ct_c = ct.clone();
+                chk_center.connect_toggled(move |c| {
+                    *ct_c.borrow_mut() = c.is_active();
+                });
+            }
+
+            let l_mode = Label::new(Some(tr(StrKey::PrintScaleMode)));
+            l_mode.set_xalign(0.0);
+            let l_pct = Label::new(Some(tr(StrKey::ScalePercent)));
+            l_pct.set_xalign(0.0);
+
+            grid.attach(&l_mode, 0, 0, 1, 1);
+            grid.attach(&dd, 1, 0, 1, 1);
+            grid.attach(&l_pct, 0, 1, 1, 1);
+            grid.attach(&sp_pct, 1, 1, 1, 1);
+            grid.attach(&chk_center, 0, 2, 2, 1);
+            bx.append(&grid);
+            Some(bx.upcast())
+        });
+    }
+
+    {
+        let buf_d = buf_rc.clone();
+        let sm_d = scale_mode.clone();
+        let cp_d = custom_pct.clone();
+        let ct_d = center_page.clone();
+        op.connect_draw_page(move |_, ctx, _page_nr| {
+            let cr = ctx.cairo_context();
+            let pw = ctx.width();
+            let ph = ctx.height();
+            let iw = buf_d.width.max(1) as f64;
+            let ih = buf_d.height.max(1) as f64;
+            let dpi_x = ctx.dpi_x().max(72.0);
+
+            let scale = match *sm_d.borrow() {
+                1 => (pw / iw).max(ph / ih), // Fill page
+                2 => dpi_x / 96.0,           // Original physical size (96px = 1 inch)
+                3 => (pw / iw).min(ph / ih) * (*cp_d.borrow() / 100.0),
+                _ => (pw / iw).min(ph / ih), // Fit to page
+            };
+            let dw = iw * scale;
+            let dh = ih * scale;
+            let (ox, oy) = if *ct_d.borrow() {
+                ((pw - dw) * 0.5, (ph - dh) * 0.5)
+            } else {
+                (0.0, 0.0)
+            };
+
+            if let Some(surface) = buffer_to_cairo_surface(&buf_d) {
+                let _ = cr.save();
+                cr.rectangle(0.0, 0.0, pw, ph);
+                cr.clip();
+                cr.translate(ox, oy);
+                cr.scale(scale, scale);
+                let _ = cr.set_source_surface(&surface, 0.0, 0.0);
+                cr.source().set_filter(cairo::Filter::Best);
+                let _ = cr.paint();
+                let _ = cr.restore();
+            }
+        });
+    }
+
+    match op.run(PrintOperationAction::PrintDialog, Some(win)) {
+        Ok(PrintOperationResult::Apply) => {
+            toast_overlay.add_toast(adw::Toast::new(tr(StrKey::PrintDone)));
+        }
+        Ok(_) => {}
+        Err(e) => {
+            toast_overlay.add_toast(adw::Toast::new(&format!(
+                "{}: {e}",
+                tr(StrKey::ErrorTitle)
+            )));
+        }
+    }
 }
 
 fn make_slider(min: f64, max: f64, step: f64, val: f64) -> Scale {

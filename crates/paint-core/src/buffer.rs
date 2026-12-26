@@ -557,11 +557,92 @@ impl PixelBuffer {
                     .write_to(&mut cursor, ImageFormat::Ico)
                     .map_err(|e| format!("ICO encode failed: {e}"))?;
             }
+            "pdf" => {
+                return self.encode_pdf_bytes(jpeg_quality);
+            }
+            "svg" => {
+                return self.encode_svg_bytes();
+            }
             _ => {
                 return self.to_png_bytes();
             }
         }
         Ok(cursor.into_inner())
+    }
+
+    /// Encode this buffer as a valid, standards-compliant PDF 1.4 document embedding high-quality JPEG
+    /// at exact image proportions (72 pt/in = 1:1 point scale, opens cleanly in Evince/Papers/Okular/browsers).
+    pub fn encode_pdf_bytes(&self, jpeg_quality: u8) -> Result<Vec<u8>, String> {
+        let jpeg = self.encode_format("jpg", jpeg_quality.clamp(10, 100))?;
+        let w = self.width;
+        let h = self.height;
+        // Scale page size smoothly to 72 DPI points (if huge, keep 1:1 or standard 96->72pt = 0.75)
+        let pw = (w as f64 * 0.75).max(1.0);
+        let ph = (h as f64 * 0.75).max(1.0);
+
+        let mut pdf: Vec<u8> = Vec::with_capacity(jpeg.len() + 1024);
+        pdf.extend_from_slice(b"%PDF-1.4\n%\xE2\xE3\xCF\xD3\n");
+        let mut offsets: Vec<usize> = vec![0];
+
+        // 1: Catalog
+        offsets.push(pdf.len());
+        pdf.extend_from_slice(b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
+
+        // 2: Pages
+        offsets.push(pdf.len());
+        pdf.extend_from_slice(b"2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n");
+
+        // 3: Page
+        offsets.push(pdf.len());
+        let page_obj = format!(
+            "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {pw:.2} {ph:.2}] /Resources << /XObject << /Im0 4 0 R >> >> /Contents 5 0 R >>\nendobj\n"
+        );
+        pdf.extend_from_slice(page_obj.as_bytes());
+
+        // 4: Image XObject (DCTDecode JPEG)
+        offsets.push(pdf.len());
+        let img_hdr = format!(
+            "4 0 obj\n<< /Type /XObject /Subtype /Image /Width {w} /Height {h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length {} >>\nstream\n",
+            jpeg.len()
+        );
+        pdf.extend_from_slice(img_hdr.as_bytes());
+        pdf.extend_from_slice(&jpeg);
+        pdf.extend_from_slice(b"\nendstream\nendobj\n");
+
+        // 5: Page Content Stream
+        offsets.push(pdf.len());
+        let stream_body = format!("q\n{pw:.2} 0 0 {ph:.2} 0 0 cm\n/Im0 Do\nQ\n");
+        let content_obj = format!(
+            "5 0 obj\n<< /Length {} >>\nstream\n{stream_body}endstream\nendobj\n",
+            stream_body.len()
+        );
+        pdf.extend_from_slice(content_obj.as_bytes());
+
+        // Cross-reference table
+        let xref_pos = pdf.len();
+        pdf.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n", offsets.len()).as_bytes());
+        for &off in &offsets[1..] {
+            pdf.extend_from_slice(format!("{off:010} 00000 n \n").as_bytes());
+        }
+        pdf.extend_from_slice(
+            format!(
+                "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref_pos}\n%%EOF\n",
+                offsets.len()
+            )
+            .as_bytes(),
+        );
+        Ok(pdf)
+    }
+
+    /// Encode this buffer as a self-contained SVG file wrapping lossless base64 PNG.
+    pub fn encode_svg_bytes(&self) -> Result<Vec<u8>, String> {
+        let png = self.to_png_bytes()?;
+        let b64 = base64_encode(&png);
+        let svg = format!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{}\" height=\"{}\" viewBox=\"0 0 {} {}\">\n  <image width=\"{}\" height=\"{}\" href=\"data:image/png;base64,{}\"/>\n</svg>\n",
+            self.width, self.height, self.width, self.height, self.width, self.height, b64
+        );
+        Ok(svg.into_bytes())
     }
 
     /// Bounding box `(x, y, w, h)` of non-transparent pixels in this buffer.
@@ -643,9 +724,41 @@ impl PixelBuffer {
                     .save_with_format(path, ImageFormat::Ico)
                     .map_err(|e| format!("ICO save failed: {e}"))
             }
+            "pdf" => {
+                let bytes = self.encode_pdf_bytes(92)?;
+                std::fs::write(path, bytes).map_err(|e| format!("PDF save failed: {e}"))
+            }
+            "svg" => {
+                let bytes = self.encode_svg_bytes()?;
+                std::fs::write(path, bytes).map_err(|e| format!("SVG save failed: {e}"))
+            }
             _ => dyn_img
                 .save_with_format(path, ImageFormat::Png)
                 .map_err(|e| format!("PNG save failed: {e}")),
         }
     }
+}
+
+fn base64_encode(data: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(((data.len() + 2) / 3) * 4);
+    for chunk in data.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
+        let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((n >> 18) & 63) as usize] as char);
+        out.push(TABLE[((n >> 12) & 63) as usize] as char);
+        if chunk.len() > 1 {
+            out.push(TABLE[((n >> 6) & 63) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        if chunk.len() > 2 {
+            out.push(TABLE[(n & 63) as usize] as char);
+        } else {
+            out.push('=');
+        }
+    }
+    out
 }
