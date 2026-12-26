@@ -117,7 +117,7 @@ pub struct AppState {
     // AI Studio interactive tool states (Magic Eraser stroke mask + MobileSAM cached embeddings/points)
     pub magic_erase_mask: Option<SelectionMask>,
     pub magic_erase_last: Option<(f32, f32)>,
-    pub sam_cache: Option<(u32, u32, usize, SamImageEmbeddings)>,
+    pub sam_cache: Option<(u32, u32, u64, SamImageEmbeddings)>,
     pub sam_points: Vec<(f32, f32, bool)>,
     pub ai_busy: bool,
 
@@ -269,13 +269,29 @@ impl AppState {
         }
     }
 
-    pub fn commit_active_text(&mut self) {
-        if let Some(ov) = self.active_text.take() {
-            if let Some(buf) = crate::text_render::render_text_to_buffer(&ov.spec) {
-                self.doc
-                    .commit_rgba_overlay(&buf, ov.x.round() as i32, ov.y.round() as i32);
-                self.invalidate();
-            }
+    /// Commit active live text onto its OWN dedicated new transparent layer (Photoshop-style!)
+    /// so text never destroys the underlying photo and always works even if the background layer is locked.
+    pub fn commit_active_text(&mut self, layer_prefix: &str) -> bool {
+        let Some(ov) = self.active_text.take() else {
+            return false;
+        };
+        let trimmed = ov.spec.text.trim();
+        if trimmed.is_empty() {
+            self.text_spec.text.clear();
+            return false;
         }
+        if let Some(buf) = crate::text_render::render_text_to_buffer(&ov.spec) {
+            let short: String = trimmed.chars().take(18).collect();
+            let lname = format!("{layer_prefix}: {short}");
+            let mut full = PixelBuffer::transparent(self.doc.width, self.doc.height);
+            full.blit_over(&buf, ov.x.round() as i32, ov.y.round() as i32, 1.0);
+            self.doc.add_image_as_layer(lname, full);
+            self.text_spec.text.clear();
+            self.sam_cache = None;
+            self.invalidate();
+            return true;
+        }
+        self.text_spec.text.clear();
+        false
     }
 }

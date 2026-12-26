@@ -26,7 +26,7 @@ const RULER_THICKNESS: f64 = 22.0;
 pub struct CanvasCallbacks {
     pub on_ui_sync: Rc<dyn Fn()>,
     pub on_locked_edit_attempt: Rc<dyn Fn()>,
-    pub on_text_focus_request: Rc<dyn Fn()>,
+    pub on_text_focus_request: Rc<dyn Fn(bool)>,
     pub on_smart_select_click: Rc<dyn Fn(f32, f32, bool, bool)>,
 }
 
@@ -406,8 +406,8 @@ pub fn build_canvas_widget(state: Rc<RefCell<AppState>>, cbs: Rc<CanvasCallbacks
                 return;
             }
 
-            // Photoshop-style Original Protection Lock Guard!
-            if is_editing_tool(st.tool) && st.doc.is_active_layer_locked() {
+            // Photoshop-style Original Protection Lock Guard (Text creates its own new layer so it never blocks!)
+            if is_editing_tool(st.tool) && st.tool != Tool::Text && st.doc.is_active_layer_locked() {
                 drop(st);
                 (cbs_b.on_locked_edit_attempt)();
                 return;
@@ -418,7 +418,7 @@ pub fn build_canvas_widget(state: Rc<RefCell<AppState>>, cbs: Rc<CanvasCallbacks
             st.drag_curr_doc = Some((dx, dy));
 
             if !matches!(st.tool, Tool::Text | Tool::Move) && st.active_text.is_some() {
-                st.commit_active_text();
+                st.commit_active_text(crate::i18n::tr(crate::i18n::StrKey::TextLayerPrefix));
             }
 
             match st.tool {
@@ -659,17 +659,19 @@ pub fn build_canvas_widget(state: Rc<RefCell<AppState>>, cbs: Rc<CanvasCallbacks
                             st.moving_text_offset = Some((dx - ov.x, dy - ov.y));
                         }
                     } else {
-                        if st.active_text.as_ref().map_or(false, |t| !t.spec.text.is_empty()) {
-                            st.commit_active_text();
+                        if st.active_text.as_ref().map_or(false, |t| !t.spec.text.trim().is_empty()) {
+                            st.commit_active_text(crate::i18n::tr(crate::i18n::StrKey::TextLayerPrefix));
                         }
+                        st.text_spec.text.clear();
                         let mut spec = st.text_spec.clone();
+                        spec.text.clear();
                         spec.color = st.color1;
                         spec.bg_color = st.color2;
                         st.active_text = Some(ActiveTextOverlay { x: dx, y: dy, spec });
                         drop(st);
                         area_b.queue_draw();
                         (cbs_b.on_ui_sync)();
-                        (cbs_b.on_text_focus_request)();
+                        (cbs_b.on_text_focus_request)(true);
                         return;
                     }
                 }

@@ -19,11 +19,12 @@ use gtk4::gio;
 use libadwaita as adw;
 use libadwaita::prelude::*;
 use sadeem_paint_core::ai_bg::{
-    apply_depth_bokeh, compute_ai_foreground_mask_for, compute_depth_map, compute_instant_bg_mask,
-    compute_lama_inpaint, compute_realesrgan_upscale, compute_sam_embeddings,
+    apply_depth_bokeh_fast, buffer_fingerprint, build_bokeh_mipmaps,
+    compute_ai_foreground_mask_for, compute_depth_map, compute_instant_bg_mask,
+    compute_lama_inpaint, compute_realesrgan_upscale_with_progress, compute_sam_embeddings,
     compute_sam_point_mask, defringe_foreground_with_mask, download_model, is_model_downloaded,
     is_onnxruntime_available, model_path, resolve_best_bg_model, resolve_installed_model,
-    AiBgModel, SamImageEmbeddings,
+    AiBgModel, BokehMipmaps, SamImageEmbeddings,
 };
 use sadeem_paint_core::buffer::{PixelBuffer, ResizeFilter};
 use sadeem_paint_core::color::Rgba;
@@ -32,6 +33,54 @@ use sadeem_paint_core::selection::SelectionMask;
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::mpsc;
+
+/// Safe calm confirmation AlertDialog before deleting a layer (triggered by Delete key OR Trash button).
+pub fn show_confirm_delete_layer_dialog(
+    win: &adw::ApplicationWindow,
+    state: Rc<RefCell<AppState>>,
+    canvas: DrawingArea,
+    on_sync: Rc<dyn Fn()>,
+) {
+    let (can_del, layer_name, idx) = {
+        let st = state.borrow();
+        let i = st.doc.active_layer;
+        let name = st
+            .doc
+            .active_layer_ref()
+            .map(|l| l.name.clone())
+            .unwrap_or_default();
+        (st.doc.layers.len() > 1 || st.doc.editing_mask, name, i)
+    };
+    if !can_del {
+        return;
+    }
+
+    let body = format!("{}\n({})", tr(StrKey::ConfirmDeleteLayerBody), layer_name);
+    let dlg = adw::AlertDialog::new(Some(tr(StrKey::ConfirmDeleteLayerTitle)), Some(&body));
+    dlg.add_response("cancel", tr(StrKey::Cancel));
+    dlg.add_response("delete", tr(StrKey::Delete));
+    dlg.set_response_appearance("delete", adw::ResponseAppearance::Destructive);
+    dlg.set_default_response(Some("cancel"));
+    dlg.set_close_response("cancel");
+
+    dlg.connect_response(None, move |_, resp| {
+        if resp == "delete" {
+            let mut st = state.borrow_mut();
+            if st.doc.editing_mask {
+                st.doc.remove_active_mask();
+                st.sam_cache = None;
+                st.invalidate();
+            } else if st.doc.delete_layer(idx) {
+                st.sam_cache = None;
+                st.invalidate();
+            }
+            drop(st);
+            canvas.queue_draw();
+            on_sync();
+        }
+    });
+    dlg.present(Some(win));
+}
 
 /// Photoshop-style Original Protection Lock AlertDialog.
 pub fn show_original_protected_dialog(
@@ -440,7 +489,7 @@ pub fn show_ai_bg_dialog(
             return;
         }
 
-        let model = AiBgModel::IsNetGeneral;
+        let model = AiBgModel::Ormbg1024;
         btn.set_sensitive(false);
         mode_dd.set_sensitive(false);
         progress.set_visible(true);
@@ -453,7 +502,7 @@ pub fn show_ai_bg_dialog(
 
         enum BgMsg {
             Progress(f64, String),
-            Done(Result<sadeem_paint_core::buffer::PixelBuffer, String>),
+            Done(Result<(PixelBuffer, PixelBuffer), String>),
         }
         let (tx, rx) = mpsc::channel::<BgMsg>();
         std::thread::spawn(move || {
@@ -484,7 +533,10 @@ pub fn show_ai_bg_dialog(
                 }
             };
             let _ = tx.send(BgMsg::Progress(0.82, tr(StrKey::AiProcessing).to_string()));
-            let res = compute_ai_foreground_mask_for(&src_buf, model, &path);
+            let res = compute_ai_foreground_mask_for(&src_buf, model, &path).map(|mask| {
+                let clean_fg = defringe_foreground_with_mask(&src_buf, &mask);
+                (clean_fg, mask)
+            });
             let _ = tx.send(BgMsg::Done(res));
         });
 
@@ -504,9 +556,9 @@ pub fn show_ai_bg_dialog(
                         prog_c.set_fraction(frac.clamp(0.0, 1.0));
                         prog_c.set_text(Some(&txt));
                     }
-                    BgMsg::Done(Ok(mask)) => {
+                    BgMsg::Done(Ok((clean_fg, mask))) => {
                         let mut st = st_c.borrow_mut();
-                        st.doc.set_active_layer_mask(mask);
+                        st.doc.set_active_layer_bg_removed(clean_fg, mask);
                         st.invalidate();
                         drop(st);
                         to_c2.add_toast(adw::Toast::new(tr(StrKey::AiDoneMask)));
@@ -843,11 +895,19 @@ pub fn show_ai_upscale_dialog(
         progress.set_visible(true);
         progress.set_text(Some(tr(StrKey::AiProcessing)));
 
-        let (tx, rx) = mpsc::channel::<Result<PixelBuffer, String>>();
+        enum UpMsg {
+            Tile(u32, u32),
+            Done(Result<PixelBuffer, String>),
+        }
+        let (tx, rx) = mpsc::channel::<UpMsg>();
         std::thread::spawn(move || {
-            let res = ensure_or_download_model(AiBgModel::RealEsrganX4)
-                .and_then(|p| compute_realesrgan_upscale(&src_buf, factor, &p));
-            let _ = tx.send(res);
+            let tx_p = tx.clone();
+            let res = ensure_or_download_model(AiBgModel::RealEsrganX4).and_then(|p| {
+                compute_realesrgan_upscale_with_progress(&src_buf, factor, &p, |done, tot| {
+                    let _ = tx_p.send(UpMsg::Tile(done, tot));
+                })
+            });
+            let _ = tx.send(UpMsg::Done(res));
         });
 
         let p_c = progress.clone();
@@ -858,11 +918,19 @@ pub fn show_ai_upscale_dialog(
         let sy_c = on_sync.clone();
         let d_c = d2.clone();
         let to_c2 = to_c.clone();
-        glib::timeout_add_local(std::time::Duration::from_millis(80), move || {
-            p_c.pulse();
-            if let Ok(res) = rx.try_recv() {
-                match res {
-                    Ok(up) => {
+        glib::timeout_add_local(std::time::Duration::from_millis(60), move || {
+            while let Ok(msg) = rx.try_recv() {
+                match msg {
+                    UpMsg::Tile(done, tot) => {
+                        let frac = (done as f64 / tot.max(1) as f64).clamp(0.02, 0.99);
+                        p_c.set_fraction(frac);
+                        p_c.set_text(Some(&format!(
+                            "{} ({}%)",
+                            tr(StrKey::AiProcessing),
+                            (frac * 100.0).round() as i32
+                        )));
+                    }
+                    UpMsg::Done(Ok(up)) => {
                         let mut st = st_c.borrow_mut();
                         st.doc.apply_ai_upscaled_image(up);
                         st.sam_cache = None;
@@ -874,8 +942,9 @@ pub fn show_ai_upscale_dialog(
                         d_c.close();
                         cv_c.queue_draw();
                         sy_c();
+                        return glib::ControlFlow::Break;
                     }
-                    Err(err) => {
+                    UpMsg::Done(Err(err)) => {
                         p_c.set_visible(false);
                         b_c.set_sensitive(true);
                         dd_c.set_sensitive(true);
@@ -883,9 +952,9 @@ pub fn show_ai_upscale_dialog(
                             "{}: {err}",
                             tr(StrKey::ErrorTitle)
                         )));
+                        return glib::ControlFlow::Break;
                     }
                 }
-                return glib::ControlFlow::Break;
             }
             glib::ControlFlow::Continue
         });
@@ -925,10 +994,14 @@ pub fn show_ai_bokeh_dialog(
     let src_for_thread = orig_buf.clone();
     on_busy(Some(tr(StrKey::AiComputingDepth)));
 
-    let (tx, rx) = mpsc::channel::<Result<PixelBuffer, String>>();
+    let (tx, rx) = mpsc::channel::<Result<(PixelBuffer, BokehMipmaps), String>>();
     std::thread::spawn(move || {
         let res = ensure_or_download_model(AiBgModel::DepthAnythingV2)
-            .and_then(|p| compute_depth_map(&src_for_thread, &p));
+            .and_then(|p| compute_depth_map(&src_for_thread, &p))
+            .map(|depth| {
+                let mips = build_bokeh_mipmaps(&src_for_thread);
+                (depth, mips)
+            });
         let _ = tx.send(res);
     });
 
@@ -940,7 +1013,7 @@ pub fn show_ai_bokeh_dialog(
             busy_c(None);
             state.borrow_mut().ai_busy = false;
             match res {
-                Ok(depth_map) => {
+                Ok((depth_map, mips)) => {
                     present_bokeh_controls(
                         &win_c,
                         &to_c,
@@ -949,6 +1022,7 @@ pub fn show_ai_bokeh_dialog(
                         on_sync.clone(),
                         orig_buf.clone(),
                         depth_map,
+                        mips,
                     );
                 }
                 Err(err) => {
@@ -972,9 +1046,11 @@ fn present_bokeh_controls(
     on_sync: Rc<dyn Fn()>,
     orig_buf: PixelBuffer,
     depth_map: PixelBuffer,
+    mips: BokehMipmaps,
 ) {
     let orig_rc = Rc::new(orig_buf);
     let depth_rc = Rc::new(depth_map);
+    let mips_rc = Rc::new(mips);
     let latest_preview: Rc<RefCell<Option<PixelBuffer>>> = Rc::new(RefCell::new(None));
 
     let dlg = adw::Dialog::builder()
@@ -1017,13 +1093,15 @@ fn present_bokeh_controls(
         let cv_c = canvas.clone();
         let o_c = orig_rc.clone();
         let d_c = depth_rc.clone();
+        let m_c = mips_rc.clone();
         let lp_c = latest_preview.clone();
         let sf = s_focus.clone();
         let sr = s_range.clone();
         let sb = s_blur.clone();
         Rc::new(move || {
-            let preview = apply_depth_bokeh(
+            let preview = apply_depth_bokeh_fast(
                 &o_c,
+                &m_c,
                 &d_c,
                 (sf.value() / 100.0) as f32,
                 (sr.value() / 100.0) as f32,
@@ -1131,7 +1209,7 @@ pub fn run_ai_smart_select_click(
         return;
     }
 
-    let (comp, cached_emb, points, doc_w, doc_h, active_idx) = {
+    let (comp, cached_emb, points, doc_w, doc_h, fp) = {
         let mut st = state.borrow_mut();
         if st.ai_busy {
             return;
@@ -1147,16 +1225,16 @@ pub fn run_ai_smart_select_click(
         let pts = st.sam_points.clone();
         let w = st.doc.width;
         let h = st.doc.height;
-        let act = st.doc.active_layer;
-        let cached = st.sam_cache.as_ref().and_then(|(cw, ch, ca, emb)| {
-            if *cw == w && *ch == h && *ca == act {
+        let comp = st.ensure_composite().clone();
+        let fp = buffer_fingerprint(&comp);
+        let cached = st.sam_cache.as_ref().and_then(|(cw, ch, cfp, emb)| {
+            if *cw == w && *ch == h && *cfp == fp {
                 Some(emb.clone())
             } else {
                 None
             }
         });
-        let comp = st.ensure_composite().clone();
-        (comp, cached, pts, w, h, act)
+        (comp, cached, pts, w, h, fp)
     };
 
     if cached_emb.is_none() {
@@ -1190,7 +1268,7 @@ pub fn run_ai_smart_select_click(
             st.ai_busy = false;
             match res {
                 Ok((emb, sel)) => {
-                    st.sam_cache = Some((doc_w, doc_h, active_idx, emb));
+                    st.sam_cache = Some((doc_w, doc_h, fp, emb));
                     st.doc.selection = Some(sel);
                     st.invalidate_selection();
                     drop(st);
@@ -1223,7 +1301,7 @@ pub fn show_export_dialog(
 ) {
     let (comp_orig, orig_w, orig_h, base_stem) = {
         let mut st = state.borrow_mut();
-        st.commit_active_text();
+        st.commit_active_text(tr(StrKey::TextLayerPrefix));
         st.doc.commit_overlays();
         let comp = st.doc.composite();
         let stem = st
@@ -1633,7 +1711,7 @@ pub fn show_print_dialog(
 ) {
     let comp_buf = {
         let mut st = state.borrow_mut();
-        st.commit_active_text();
+        st.commit_active_text(tr(StrKey::TextLayerPrefix));
         st.doc.commit_overlays();
         st.doc.composite()
     };

@@ -92,16 +92,14 @@ pub const SADEEM_PAINT_CSS: &str = r#"
 }
 
 .sadeem-bottom-dock {
-    background-color: alpha(@window_bg_color, 0.95);
-    border: 1px solid alpha(@window_fg_color, 0.18);
-    border-radius: 14px;
-    padding: 6px 10px;
-    box-shadow: 0 6px 22px alpha(black, 0.34);
+    background-color: @headerbar_bg_color;
+    border-top: 1px solid alpha(@borders, 0.75);
+    padding: 5px 12px;
 }
 .sadeem-bottom-dock button {
     border-radius: 8px;
     min-height: 30px;
-    padding: 3px 12px;
+    padding: 3px 13px;
 }
 
 .sadeem-tool-rail {

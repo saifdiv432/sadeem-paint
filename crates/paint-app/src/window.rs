@@ -3,9 +3,9 @@
 use crate::canvas::{build_canvas_widget, CanvasCallbacks};
 use crate::dialogs::{
     run_ai_magic_erase, run_ai_smart_select_click, show_adjustment_dialog, show_ai_bg_dialog,
-    show_ai_bokeh_dialog, show_ai_upscale_dialog, show_export_dialog, show_layer_fx_dialog,
-    show_original_protected_dialog, show_print_dialog, show_resize_skew_dialog,
-    show_transform_layer_dialog,
+    show_ai_bokeh_dialog, show_ai_upscale_dialog, show_confirm_delete_layer_dialog,
+    show_export_dialog, show_layer_fx_dialog, show_original_protected_dialog, show_print_dialog,
+    show_resize_skew_dialog, show_transform_layer_dialog,
 };
 use crate::i18n::{is_rtl, tr, StrKey};
 use crate::icons::{
@@ -544,13 +544,15 @@ pub fn build_main_window(
         .build();
     root_box.append(&context_scroll);
 
-    // ---- Photoshop-Style Floating Bottom Contextual Action Dock (placed in canvas_overlay below — never covers image!) ----
-    let sel_banner = GtkBox::new(Orientation::Horizontal, 6);
+    // ---- Non-Overlapping Bottom Contextual Action Dock (mounted cleanly above Status Bar — NEVER covers image!) ----
+    let sel_banner = GtkBox::new(Orientation::Horizontal, 8);
     sel_banner.add_css_class("sadeem-bottom-dock");
-    sel_banner.set_halign(Align::Center);
-    sel_banner.set_valign(Align::End);
-    sel_banner.set_margin_bottom(14);
+    sel_banner.set_halign(Align::Fill);
     sel_banner.set_visible(false);
+    let dock_spacer_l = GtkBox::new(Orientation::Horizontal, 0);
+    dock_spacer_l.set_hexpand(true);
+    let dock_spacer_r = GtkBox::new(Orientation::Horizontal, 0);
+    dock_spacer_r.set_hexpand(true);
 
     let btn_deselect = Button::new();
     let desel_inner = GtkBox::new(Orientation::Horizontal, 5);
@@ -572,7 +574,7 @@ pub fn build_main_window(
     let btn_dock_cancel = Button::with_label(tr(StrKey::Cancel));
     btn_dock_cancel.add_css_class("sadeem-pill-btn");
 
-    // Mount all interactive confirmation controls cleanly inside the Floating Bottom Action Dock!
+    sel_banner.append(&dock_spacer_l);
     sel_banner.append(&btn_ai_erase_apply);
     sel_banner.append(&btn_ai_erase_clear);
     sel_banner.append(&btn_apply_crop);
@@ -584,6 +586,7 @@ pub fn build_main_window(
     sel_banner.append(&btn_sel_to_layer);
     sel_banner.append(&btn_sel_crop);
     sel_banner.append(&btn_dock_cancel);
+    sel_banner.append(&dock_spacer_r);
 
     // ---- Main Workspace: Tool Rail | AdwOverlaySplitView(TabView + Layers Sidebar) ----
     let workspace = GtkBox::new(Orientation::Horizontal, 0);
@@ -813,7 +816,6 @@ pub fn build_main_window(
     ai_busy_pill.append(&ai_spinner);
     ai_busy_pill.append(&ai_busy_lbl);
     canvas_overlay.add_overlay(&ai_busy_pill);
-    canvas_overlay.add_overlay(&sel_banner);
 
     let set_ai_busy: Rc<dyn Fn(Option<&str>)> = {
         let pill = ai_busy_pill.clone();
@@ -844,6 +846,7 @@ pub fn build_main_window(
     workspace.append(&tool_rail);
     workspace.append(&split_view);
     root_box.append(&workspace);
+    root_box.append(&sel_banner);
 
     // ---- Status Bar ----
     let status_bar = GtkBox::new(Orientation::Horizontal, 12);
@@ -955,6 +958,7 @@ pub fn build_main_window(
         let tv_tabs = tab_view.clone();
         let t_strip = tab_strip.clone();
         let t_strip_scroll = tab_strip_scroll.clone();
+        let tbtns_sync = tool_buttons_rc.clone();
         let call_sync_c = call_sync.clone();
 
         Rc::new(move || {
@@ -1009,8 +1013,14 @@ pub fn build_main_window(
             l_zoom.set_text(&format!("{}%", zpct as i32));
             z_scale.set_value(zpct.clamp(10.0, 800.0));
 
-            // Contextual Bar Visibility + Floating Bottom Action Dock!
+            // Sync left tool rail active button when switching tabs!
             let t = st.tool;
+            for &(tb_tool, ref tb_btn) in tbtns_sync.iter() {
+                if tb_tool == t && !tb_btn.is_active() {
+                    tb_btn.set_active(true);
+                    break;
+                }
+            }
             let has_magic_mask = st.magic_erase_mask.as_ref().and_then(|m| m.bounds()).is_some();
             let has_crop = t == Tool::Crop && st.crop_rect.is_some();
             let has_live_shape = t == Tool::Shape && st.doc.live_shape.is_some();
@@ -1325,7 +1335,10 @@ pub fn build_main_window(
                 },
                 on_text_focus_request: {
                     let te = te_c.clone();
-                    Rc::new(move || {
+                    Rc::new(move |clear_first| {
+                        if clear_first {
+                            te.set_text("");
+                        }
                         te.grab_focus();
                     })
                 },
@@ -1445,16 +1458,25 @@ pub fn build_main_window(
     for &(tool, ref tb) in tool_buttons_rc.iter() {
         let get_t = active_tab.clone();
         let sy_c = call_sync.clone();
+        let sync_f = syncing_ui.clone();
         let te_c = text_entry.clone();
         tb.connect_toggled(move |b| {
+            if *sync_f.borrow() {
+                return;
+            }
             if b.is_active() {
                 if let Some((st_rc, cv, _)) = get_t() {
                     let mut st = st_rc.borrow_mut();
                     if st.tool != tool {
-                        st.commit_active_text();
+                        if st.commit_active_text(tr(StrKey::TextLayerPrefix)) {
+                            te_c.set_text("");
+                        }
                         st.doc.commit_overlays();
                         st.crop_rect = None;
                         st.tool = tool;
+                        if tool == Tool::MagicEraser && st.brush_size < 18.0 {
+                            st.brush_size = 36.0;
+                        }
                         st.invalidate();
                     }
                     drop(st);
@@ -1834,15 +1856,10 @@ pub fn build_main_window(
             let get_t = active_tab.clone();
             let sy_p = call_sync.clone();
             let te_p = text_entry.clone();
-            let win_p = window.clone();
             Rc::new(move || {
                 if let Some((st_rc, cv, _)) = get_t() {
-                    if st_rc.borrow().doc.is_active_layer_locked() {
-                        show_original_protected_dialog(&win_p, st_rc, cv, sy_p.clone());
-                        return;
-                    }
                     let mut st = st_rc.borrow_mut();
-                    if st.active_text.is_none() && !te_p.text().is_empty() {
+                    if st.active_text.is_none() && !te_p.text().trim().is_empty() {
                         let mut spec = st.text_spec.clone();
                         spec.text = te_p.text().to_string();
                         spec.color = st.color1;
@@ -1851,7 +1868,7 @@ pub fn build_main_window(
                         let cy = st.doc.height as f32 * 0.35;
                         st.active_text = Some(crate::state::ActiveTextOverlay { x: cx, y: cy, spec });
                     }
-                    st.commit_active_text();
+                    st.commit_active_text(tr(StrKey::TextLayerPrefix));
                     drop(st);
                     te_p.set_text("");
                     cv.queue_draw();
@@ -2027,20 +2044,11 @@ pub fn build_main_window(
     }
     {
         let get_t = active_tab.clone();
+        let win_c = window.clone();
         let sy_c = call_sync.clone();
         btn_del_layer.connect_clicked(move |_| {
             if let Some((st_rc, cv, _)) = get_t() {
-                let mut st = st_rc.borrow_mut();
-                let idx = st.doc.active_layer;
-                if st.doc.editing_mask {
-                    st.doc.remove_active_mask();
-                    st.invalidate();
-                } else if st.doc.delete_layer(idx) {
-                    st.invalidate();
-                }
-                drop(st);
-                cv.queue_draw();
-                sy_c();
+                show_confirm_delete_layer_dialog(&win_c, st_rc, cv, sy_c.clone());
             }
         });
     }
@@ -2429,7 +2437,7 @@ pub fn build_main_window(
                             path.set_extension("ora");
                         }
                         let mut st = st_rc.borrow_mut();
-                        st.commit_active_text();
+                        st.commit_active_text(tr(StrKey::TextLayerPrefix));
                         match st.doc.save_file(&path) {
                             Ok(()) => {
                                 st.invalidate();
@@ -2477,7 +2485,7 @@ pub fn build_main_window(
             let existing = st_rc.borrow().doc.file_path.clone();
             if let Some(path) = existing {
                 let mut st = st_rc.borrow_mut();
-                st.commit_active_text();
+                st.commit_active_text(tr(StrKey::TextLayerPrefix));
                 match st.doc.save_file(&path) {
                     Ok(()) => {
                         st.invalidate();
@@ -2980,11 +2988,9 @@ pub fn build_main_window(
                 }
             }
 
-            // While typing inside an Entry/SpinButton without Ctrl, never hijack normal typing!
-            let in_text_widget = matches!(
-                gtk4::prelude::GtkWindowExt::focus(&win_k),
-                Some(w) if w.is::<Entry>() || w.is::<SpinButton>()
-            );
+            // CRITICAL GTK4 FIX: Entry/SpinButton delegate focus to their inner `gtk4::Text` widget!
+            // Always check `gtk4::Text` and ancestors so typing in ANY text field NEVER triggers shortcuts!
+            let in_text_widget = is_editable_focus(&win_k);
             if !ctrl && in_text_widget {
                 return glib::Propagation::Proceed;
             }
@@ -3012,20 +3018,29 @@ pub fn build_main_window(
             if ctrl {
                 match ch {
                     Some('z') if shift => {
+                        if in_text_widget {
+                            return glib::Propagation::Proceed;
+                        }
                         let mut st = st_rc.borrow_mut();
-                        if st.doc.redo() { st.invalidate(); st.invalidate_selection(); }
+                        if st.doc.redo() { st.sam_cache = None; st.invalidate(); st.invalidate_selection(); }
                         drop(st); cv.queue_draw(); sy_k();
                         return glib::Propagation::Stop;
                     }
                     Some('z') => {
+                        if in_text_widget {
+                            return glib::Propagation::Proceed;
+                        }
                         let mut st = st_rc.borrow_mut();
-                        if st.doc.undo() { st.invalidate(); st.invalidate_selection(); }
+                        if st.doc.undo() { st.sam_cache = None; st.invalidate(); st.invalidate_selection(); }
                         drop(st); cv.queue_draw(); sy_k();
                         return glib::Propagation::Stop;
                     }
                     Some('y') => {
+                        if in_text_widget {
+                            return glib::Propagation::Proceed;
+                        }
                         let mut st = st_rc.borrow_mut();
-                        if st.doc.redo() { st.invalidate(); st.invalidate_selection(); }
+                        if st.doc.redo() { st.sam_cache = None; st.invalidate(); st.invalidate_selection(); }
                         drop(st); cv.queue_draw(); sy_k();
                         return glib::Propagation::Stop;
                     }
@@ -3285,15 +3300,36 @@ pub fn build_main_window(
                         return glib::Propagation::Stop;
                     }
                     gdk::Key::Delete | gdk::Key::BackSpace => {
-                        if st_rc.borrow().doc.is_active_layer_locked() {
-                            show_original_protected_dialog(&win_k, st_rc, cv, sy_k.clone());
-                            return glib::Propagation::Stop;
-                        }
-                        let mut st = st_rc.borrow_mut();
-                        let bg = st.color2;
-                        if st.doc.delete_selection_pixels(bg) {
+                        let has_sel = st_rc.borrow().doc.selection.is_some();
+                        let has_overlay = {
+                            let st = st_rc.borrow();
+                            st.doc.live_shape.is_some() || st.active_text.is_some()
+                        };
+                        if has_overlay {
+                            let mut st = st_rc.borrow_mut();
+                            st.doc.live_shape = None;
+                            st.active_text = None;
+                            st.text_spec.text.clear();
                             st.invalidate();
                             drop(st); cv.queue_draw(); sy_k();
+                            return glib::Propagation::Stop;
+                        }
+                        if has_sel {
+                            if st_rc.borrow().doc.is_active_layer_locked() {
+                                show_original_protected_dialog(&win_k, st_rc, cv, sy_k.clone());
+                                return glib::Propagation::Stop;
+                            }
+                            let mut st = st_rc.borrow_mut();
+                            let bg = st.color2;
+                            if st.doc.delete_selection_pixels(bg) {
+                                st.sam_cache = None;
+                                st.invalidate();
+                                drop(st); cv.queue_draw(); sy_k();
+                                return glib::Propagation::Stop;
+                            }
+                        } else {
+                            // No selection active: confirm safely before deleting the active layer!
+                            show_confirm_delete_layer_dialog(&win_k, st_rc, cv, sy_k.clone());
                             return glib::Propagation::Stop;
                         }
                     }
@@ -3399,6 +3435,17 @@ fn add_window_action<F: Fn() + 'static>(win: &adw::ApplicationWindow, name: &str
     let act = gio::SimpleAction::new(name, None);
     act.connect_activate(move |_, _| f());
     win.add_action(&act);
+}
+
+fn is_editable_focus(win: &adw::ApplicationWindow) -> bool {
+    let Some(w) = gtk4::prelude::GtkWindowExt::focus(win) else {
+        return false;
+    };
+    w.is::<gtk4::Text>()
+        || w.is::<Entry>()
+        || w.is::<SpinButton>()
+        || w.ancestor(Entry::static_type()).is_some()
+        || w.ancestor(SpinButton::static_type()).is_some()
 }
 
 /// Resolve physical QWERTY Latin key regardless of active keyboard layout (Arabic / Persian / Russian / etc.)

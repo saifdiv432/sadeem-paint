@@ -349,6 +349,10 @@ pub enum StrKey {
     PrintDone,
     PdfDocument,
     SvgDocument,
+    // v6 Safe Delete Confirmation & Clean Text Layer Name
+    ConfirmDeleteLayerTitle,
+    ConfirmDeleteLayerBody,
+    TextLayerPrefix,
 }
 
 impl StrKey {
@@ -419,6 +423,8 @@ impl StrKey {
         StrKey::PrintScaleMode, StrKey::PrintFitPage, StrKey::PrintFillPage,
         StrKey::PrintOriginalSize, StrKey::PrintCenterPage, StrKey::PrintDone,
         StrKey::PdfDocument, StrKey::SvgDocument,
+        StrKey::ConfirmDeleteLayerTitle, StrKey::ConfirmDeleteLayerBody,
+        StrKey::TextLayerPrefix,
     ];
 }
 
@@ -1393,9 +1399,9 @@ pub fn tr_lang(lang: Lang, key: StrKey) -> &'static str {
             "AI Tempatan Pantas (U2-Net-P · 4.5 MB)", "AI Lokal Cepat (U2-Net-P · 4.5 MB)", "هوش مصنوعی سریع (U2-Net-P · ۴.۵ مگابایت)", "چټک سیمه‌ییز AI (U2-Net-P · 4.5 MB)", "Tezkor AI (U2-Net-P · 4.5 MB)", "Çalt Ýerli AI (U2-Net-P · 4.5 MB)",
         ],
         StrKey::AiModelPro => [
-            "Local AI Pro (Silueta · 43 MB — Trees/Hair)", "ذكاء اصطناعي محلي احترافي (Silueta · 43 MB — أشجار وشعر)", "IA locale Pro (Silueta · 43 Mo)", "IA local Pro (Silueta · 43 MB)", "Lokale KI Pro (Silueta · 43 MB)", "Pro Yerel YZ (Silueta · 43 MB)",
-            "Локальный ИИ Про (Silueta · 43 МБ)", "IA local Pro (Silueta · 43 MB)", "IA locale Pro (Silueta · 43 MB)", "本地 AI 专业高精度 (Silueta · 43 MB)", "स्थानीय AI प्रो (Silueta · 43 MB)", "مقامی AI پرو (Silueta · 43 MB)",
-            "AI Tempatan Pro (Silueta · 43 MB)", "AI Lokal Pro (Silueta · 43 MB)", "هوش مصنوعی حرفه‌ای (Silueta · ۴۳ مگابایت)", "مسلکي سیمه‌ییز AI (Silueta · 43 MB)", "Pro AI (Silueta · 43 MB)", "Pro Ýerli AI (Silueta · 43 MB)",
+            "Local AI Pro (ORMBG-1024 · 85 MB — Trees/Hair/Portraits)", "ذكاء اصطناعي محلي احترافي (ORMBG-1024 · 85 MB — أشجار وشعر)", "IA locale Pro (ORMBG-1024 · 85 Mo)", "IA local Pro (ORMBG-1024 · 85 MB)", "Lokale KI Pro (ORMBG-1024 · 85 MB)", "Pro Yerel YZ (ORMBG-1024 · 85 MB)",
+            "Локальный ИИ Про (ORMBG-1024 · 85 МБ)", "IA local Pro (ORMBG-1024 · 85 MB)", "IA locale Pro (ORMBG-1024 · 85 MB)", "本地 AI 专业高精度 (ORMBG-1024 · 85 MB)", "स्थानीय AI प्रो (ORMBG-1024 · 85 MB)", "مقامی AI پرو (ORMBG-1024 · 85 MB)",
+            "AI Tempatan Pro (ORMBG-1024 · 85 MB)", "AI Lokal Pro (ORMBG-1024 · 85 MB)", "هوش مصنوعی حرفه‌ای (ORMBG-1024 · ۸۵ مگابایت)", "مسلکي سیمه‌ییز AI (ORMBG-1024 · 85 MB)", "Pro AI (ORMBG-1024 · 85 MB)", "Pro Ýerli AI (ORMBG-1024 · 85 MB)",
         ],
         StrKey::AiInstantMode => [
             "Instant Color Cutout (No Download)", "عزل لوني فوري (بدون تنزيل — للخلفيات الموحدة)", "Détourage couleur instantané", "Recorte de color instantáneo", "Sofort-Farbfreistellung", "Anında Renk Kesimi",
@@ -1438,14 +1444,14 @@ pub fn tr_lang(lang: Lang, key: StrKey) -> &'static str {
             "Studio AI", "Studio AI", "استودیو هوش مصنوعی", "د AI سټوډیو", "AI Studiyasi", "AI studiýasy",
         ],
         StrKey::AiMagicEraseApply => [
-            "Magic Erase Now", "إزالة ذكية الآن", "Effacer maintenant", "Borrar con IA", "Jetzt magisch löschen", "Şimdi Sihirli Sil",
-            "Удалить объект (ИИ)", "Apagar com IA", "Cancella con IA", "立即 AI 消除", "AI से मिटाएं", "AI سے مٹائیں",
-            "Padam Ajaib Sekarang", "Hapus Ajaib Sekarang", "حذف جادویی اکنون", "اوس په AI سره پاک کړئ", "AI bilan oʻchirish", "Häzir AI bilen poz",
+            "Remove Selected", "أزل المحدد", "Supprimer la sélection", "Eliminar seleccionado", "Auswahl entfernen", "Seçileni Kaldır",
+            "Удалить выделенное", "Remover selecionado", "Rimuovi selezionato", "移除选中区域", "चयनित हटाएं", "منتخب حصہ ہٹائیں",
+            "Buang Pilihan", "Hapus Pilihan", "حذف بخش انتخابی", "ټاکل شوی لرې کړئ", "Tanlanganni oʻchirish", "Saýlanany aýyr",
         ],
         StrKey::AiMagicEraseClear => [
-            "Clear Mask", "مسح التظليل", "Effacer le tracé", "Limpiar trazo", "Markierung löschen", "İşareti Temizle",
-            "Очистить область", "Limpar marcação", "Pulisci area", "清除涂抹", "चिह्न साफ करें", "نشان صاف کریں",
-            "Kosongkan Tanda", "Bersihkan Tanda", "پاک کردن علامت", "نښه پاکول", "Belgilashni tozalash", "Belligi arassala",
+            "Cancel Mask", "إلغاء التظليل", "Annuler le tracé", "Cancelar selección", "Markierung abbrechen", "İşareti İptal Et",
+            "Отменить область", "Cancelar marcação", "Annulla area", "取消涂抹", "चिह्न रद्द करें", "نشان منسوخ کریں",
+            "Batal Tanda", "Batal Tanda", "لغو علامت‌گذاری", "نښه لغوه کول", "Belgilashni bekor qilish", "Belligi ýatyr",
         ],
         StrKey::AiMagicEraseHint => [
             "Paint over an object, then press Enter or click Erase", "لوّن فوق العنصر غير المرغوب ثم اضغط Enter أو «إزالة ذكية»", "Peignez l'objet puis appuyez sur Entrée", "Pinta el objeto y pulsa Enter", "Objekt übermalen, dann Enter drücken", "Nesneyi boyayın, sonra Enter'a basın",
@@ -1666,6 +1672,21 @@ pub fn tr_lang(lang: Lang, key: StrKey) -> &'static str {
             "SVG Scalable Image (.svg)", "صورة SVG متجهية التغليف (.svg)", "Image SVG (.svg)", "Imagen SVG (.svg)", "SVG-Grafik (.svg)", "SVG Görüntüsü (.svg)",
             "Изображение SVG (.svg)", "Imagem SVG (.svg)", "Immagine SVG (.svg)", "SVG 图像 (.svg)", "SVG छवि (.svg)", "SVG تصویر (.svg)",
             "Imej SVG (.svg)", "Gambar SVG (.svg)", "تصویر SVG (.svg)", "د SVG انځور (.svg)", "SVG rasm (.svg)", "SVG surat (.svg)",
+        ],
+        StrKey::ConfirmDeleteLayerTitle => [
+            "Delete Layer?", "حذف الطبقة؟", "Supprimer le calque ?", "¿Eliminar capa?", "Ebene löschen?", "Katman silinsin mi?",
+            "Удалить слой?", "Excluir camada?", "Eliminare il livello?", "删除图层？", "परत हटाएं?", "پرت حذف کریں؟",
+            "Padam Lapisan?", "Hapus Lapisan?", "حذف لایه؟", "طبقه ړنګه شي؟", "Qatlamni oʻchirasizmi?", "Gatlagy pozmalymy?",
+        ],
+        StrKey::ConfirmDeleteLayerBody => [
+            "Are you sure you want to remove the selected layer? You can still undo with Ctrl+Z.", "هل أنت متأكد من حذف الطبقة المحددة؟ يمكنك دائماً التراجع عبر Ctrl+Z.", "Voulez-vous vraiment supprimer le calque sélectionné ? Vous pourrez annuler avec Ctrl+Z.", "¿Seguro que deseas eliminar la capa seleccionada? Podrás deshacer con Ctrl+Z.", "Möchten Sie die ausgewählte Ebene wirklich löschen? Sie können dies mit Strg+Z rückgängig machen.", "Seçili katmanı silmek istediğinizden emin misiniz? Ctrl+Z ile geri alabilirsiniz.",
+            "Вы уверены, что хотите удалить выбранный слой? Действие можно отменить (Ctrl+Z).", "Tem certeza que deseja excluir a camada selecionada? Você pode desfazer com Ctrl+Z.", "Sei sicuro di voler eliminare il livello selezionato? Puoi annullare con Ctrl+Z.", "确定要删除所选图层吗？之后仍可使用 Ctrl+Z 撤销。", "क्या आप चयनित परत हटाना चाहते हैं? आप Ctrl+Z से पूर्ववत कर सकते हैं।", "کیا آپ واقعی منتخب پرت حذف کرنا چاہتے ہیں؟ آپ Ctrl+Z سے واپس لا سکتے ہیں۔",
+            "Adakah anda pasti mahu memadam lapisan ini? Anda boleh buat asal dengan Ctrl+Z.", "Yakin ingin menghapus lapisan yang dipilih? Anda masih dapat membatalkan dengan Ctrl+Z.", "آیا مطمئن هستید که می‌خواهید لایه انتخابی را حذف کنید؟ با Ctrl+Z قابل بازگشت است.", "آیا ډاډه یاست چې دا طبقه ړنګوئ؟ په Ctrl+Z سره بیرته راګرځولی شئ.", "Tanlangan qatlamni oʻchirmoqchimisiz? Ctrl+Z bilan bekor qilishingiz mumkin.", "Saýlanan gatlagy pozmak isleýärsiňizmi? Ctrl+Z bilen yzyna gaýtaryp bilersiňiz.",
+        ],
+        StrKey::TextLayerPrefix => [
+            "Text", "نص", "Texte", "Texto", "Text", "Metin",
+            "Текст", "Texto", "Testo", "文本", "पाठ", "متن",
+            "Teks", "Teks", "متن", "متن", "Matn", "Tekst",
         ],
     };
     table[idx]

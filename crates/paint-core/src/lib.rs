@@ -1584,7 +1584,15 @@ mod tests {
             }
         }
 
-        // 1. Silueta (if present)
+        // 1. ORMBG-1024 (Primary 1024x1024 background removal model)
+        if let Some(model) = ai_bg::resolve_installed_model(ai_bg::AiBgModel::Ormbg1024) {
+            let mask = ai_bg::compute_ai_foreground_mask_for(&img, ai_bg::AiBgModel::Ormbg1024, &model)
+                .expect("ORMBG-1024 ONNX inference must succeed");
+            assert_eq!((mask.width, mask.height), (128, 96));
+            assert!(mask.data.chunks_exact(4).any(|p| p[0] > 180));
+        }
+
+        // 2. Silueta (if present)
         if let Some(model) = ai_bg::resolve_installed_model(ai_bg::AiBgModel::Silueta) {
             let mask = ai_bg::compute_ai_foreground_mask_for(&img, ai_bg::AiBgModel::Silueta, &model)
                 .expect("Silueta ONNX inference must succeed");
