@@ -1720,7 +1720,7 @@ pub fn show_print_dialog(
 
     let op = PrintOperation::new();
     op.set_n_pages(1);
-    op.set_job_name("Sadeem Paint");
+    op.set_job_name(tr(StrKey::AppTitle));
     op.set_use_full_page(false);
     op.set_custom_tab_label(Some(tr(StrKey::PrintLayoutTab)));
 

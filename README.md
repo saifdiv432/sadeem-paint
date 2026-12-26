@@ -1,6 +1,6 @@
-# Sadeem Paint (رسّام سديم)
+# Sadeem Image Editor (محرر صور سديم)
 
-Fast, native **Rust + GTK4/Libadwaita** drawing and image editing studio designed for **Sadeem OS 45**.
+Fast, native **Rust + GTK4/Libadwaita** image editor, drawing studio, and offline AI photo studio designed for **Sadeem OS 45** (package: `sadeem-paint`).
 
 ## Highlights
 - **Pure Rust Core Engine (`sadeem-paint-core`):** Multi-layer compositing with 6 blend modes (`Normal`, `Multiply`, `Screen`, `Overlay`, `Darken`, `Lighten`) accelerated via `rayon`, memory-efficient 64×64 tile-based Undo/Redo, and OpenRaster (`.ora`) multi-layer project support.

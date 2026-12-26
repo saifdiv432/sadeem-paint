@@ -1,9 +1,9 @@
 %global debug_package %{nil}
 
 Name:           sadeem-paint
-Version:        %{?pkg_version}%{!?pkg_version:1.3.1}
+Version:        %{?pkg_version}%{!?pkg_version:1.3.2}
 Release:        1
-Summary:        Sadeem Paint — Native Rust + GTK4/Libadwaita Drawing & Image Editing Studio
+Summary:        Sadeem Image Editor — Native Rust + GTK4/Libadwaita Photo Editing, Drawing & Offline AI Studio
 License:        GPL-3.0-or-later
 URL:            https://github.com/saifdiv432/sadeem-paint
 Source0:        %{name}-%{version}.tar.gz
@@ -25,12 +25,14 @@ Requires:       onnxruntime
 Requires:       hicolor-icon-theme
 
 %description
-Sadeem Paint (رسّام سديم) is a fast, native Rust + GTK4/Libadwaita painting
-and image editing studio for Sadeem OS. It features a multi-layer compositing
-engine with blend modes, tile-based Undo/Redo, 12 brush engines, 22 live
-editable vector shapes, full Arabic/RTL Pango text rendering, rectangular/lasso/
-magic-wand selections, flood fill & gradients, resize/skew/crop/filters,
-one-click background removal, and OpenRaster (.ora) lossless project support.
+Sadeem Image Editor (محرر صور سديم) is a fast, native Rust + GTK4/Libadwaita
+photo editing, drawing, and offline AI studio for Sadeem OS. It features a
+multi-layer compositing engine with blend modes, layer masks, non-destructive
+adjustment layers & layer FX, 5 offline ONNX AI engines (ORMBG-1024 background
+removal, LaMa Magic Eraser, Real-ESRGAN 4x upscaling, Depth-Anything-V2 bokeh,
+MobileSAM smart select), tile-based Undo/Redo, 12 brush engines, 22 live
+editable vector shapes, full Arabic/RTL Pango text layers, Pro Export (10
+formats incl. PDF/SVG/WebP/ORA), and native Printing support.
 
 %prep
 %setup -q
@@ -40,6 +42,7 @@ cargo build --release --bin sadeem-paint
 
 %install
 install -D -m 0755 target/release/sadeem-paint %{buildroot}%{_bindir}/sadeem-paint
+ln -sfn sadeem-paint %{buildroot}%{_bindir}/sadeem-image-editor
 install -D -m 0644 usr/share/applications/org.sadeem.Paint.desktop %{buildroot}%{_datadir}/applications/org.sadeem.Paint.desktop
 install -D -m 0644 usr/share/icons/hicolor/scalable/apps/org.sadeem.Paint.svg %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/org.sadeem.Paint.svg
 ln -sfn org.sadeem.Paint.svg %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/sadeem-paint.svg
@@ -56,11 +59,15 @@ update-desktop-database %{_datadir}/applications >/dev/null 2>&1 || :
 %license LICENSE
 %doc README.md
 %attr(0755,root,root) %{_bindir}/sadeem-paint
+%{_bindir}/sadeem-image-editor
 %{_datadir}/applications/org.sadeem.Paint.desktop
 %{_datadir}/icons/hicolor/scalable/apps/org.sadeem.Paint.svg
 %{_datadir}/icons/hicolor/scalable/apps/sadeem-paint.svg
 
 %changelog
+* Sun Dec 27 2026 Sadeem OS <saifdiv432@users.noreply.github.com> - 1.3.2-1
+- Rename user-facing application identity to Sadeem Image Editor (محرر صور سديم) across all 18 official languages, desktop entry, About dialog, and Print jobs while keeping sadeem-paint package compatibility + sadeem-image-editor CLI alias
+
 * Sun Dec 27 2026 Sadeem OS <saifdiv432@users.noreply.github.com> - 1.3.1-1
 - Fix SIGABRT RefCell double-borrow crash when switching away from Text tool after typing
 - Eliminate 120 Hz mouse-move layer/thumbnail rebuild bottleneck: decouple cursor/zoom updates from full UI sync, dirty-track layer panel & tab strip, render thumbnails directly via MemoryTexture without PNG round-trips or buffer clones
