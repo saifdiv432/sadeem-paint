@@ -13,7 +13,7 @@ pub enum TextAlign {
     End,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct TextSpec {
     pub text: String,
     pub font_family: String,

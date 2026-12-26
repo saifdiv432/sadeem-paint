@@ -1,6 +1,7 @@
 //! Shared interactive canvas & tool state for Sadeem Paint v2.
 
-use crate::text_render::TextSpec;
+use crate::text_render::{render_text_to_buffer, TextSpec};
+use cairo::{Format, ImageSurface};
 use sadeem_paint_core::ai_bg::SamImageEmbeddings;
 use sadeem_paint_core::brush::{BlurMode, BrushKind, BrushSettings};
 use sadeem_paint_core::buffer::PixelBuffer;
@@ -121,11 +122,16 @@ pub struct AppState {
     pub sam_points: Vec<(f32, f32, bool)>,
     pub ai_busy: bool,
 
-    // Cached composite & selection contour segments
+    // Cached composite, GPU/Cairo surfaces, Pango text preview & selection contours
     pub cached_composite: Option<PixelBuffer>,
+    pub cached_cairo_surface: Option<ImageSurface>,
     pub composite_dirty: bool,
+    pub cached_text_preview: Option<(TextSpec, ImageSurface, u32, u32)>,
+    pub cached_magic_surface: Option<ImageSurface>,
+    pub magic_surface_dirty: bool,
     pub cached_sel_contours: Vec<(u32, u32, u32, u32)>,
     pub sel_contour_dirty: bool,
+    pub ui_layers_rev: u64,
 }
 
 impl AppState {
@@ -182,14 +188,28 @@ impl AppState {
             sam_points: Vec::new(),
             ai_busy: false,
             cached_composite: None,
+            cached_cairo_surface: None,
             composite_dirty: true,
+            cached_text_preview: None,
+            cached_magic_surface: None,
+            magic_surface_dirty: true,
             cached_sel_contours: Vec::new(),
             sel_contour_dirty: true,
+            ui_layers_rev: 1,
         }
     }
 
     pub fn invalidate(&mut self) {
         self.composite_dirty = true;
+        self.ui_layers_rev = self.ui_layers_rev.wrapping_add(1);
+    }
+
+    pub fn mark_layers_dirty(&mut self) {
+        self.ui_layers_rev = self.ui_layers_rev.wrapping_add(1);
+    }
+
+    pub fn mark_magic_dirty(&mut self) {
+        self.magic_surface_dirty = true;
     }
 
     pub fn invalidate_selection(&mut self) {
@@ -199,9 +219,114 @@ impl AppState {
     pub fn ensure_composite(&mut self) -> &PixelBuffer {
         if self.composite_dirty || self.cached_composite.is_none() {
             self.cached_composite = Some(self.doc.composite());
+            self.cached_cairo_surface = None;
             self.composite_dirty = false;
         }
         self.cached_composite.as_ref().unwrap()
+    }
+
+    pub fn ensure_composite_surface(&mut self) -> Option<&ImageSurface> {
+        if self.composite_dirty || self.cached_composite.is_none() {
+            self.cached_composite = Some(self.doc.composite());
+            self.cached_cairo_surface = None;
+            self.composite_dirty = false;
+        }
+        if self.cached_cairo_surface.is_none() {
+            if let Some(ref comp) = self.cached_composite {
+                self.cached_cairo_surface = pixel_buffer_to_surface(comp);
+            }
+        }
+        self.cached_cairo_surface.as_ref()
+    }
+
+    /// Cached Pango+Cairo live text surface & dimensions — zero re-shaping on mouse move or static redraws!
+    pub fn ensure_text_preview(&mut self) -> Option<(&ImageSurface, u32, u32)> {
+        let spec = self.active_text.as_ref()?.spec.clone();
+        if spec.text.is_empty() {
+            self.cached_text_preview = None;
+            return None;
+        }
+        let needs_rebuild = match self.cached_text_preview {
+            Some((ref prev_spec, _, _, _)) => prev_spec != &spec,
+            None => true,
+        };
+        if needs_rebuild {
+            if let Some(buf) = render_text_to_buffer(&spec) {
+                let w = buf.width;
+                let h = buf.height;
+                if let Some(surf) = pixel_buffer_to_surface(&buf) {
+                    self.cached_text_preview = Some((spec, surf, w, h));
+                } else {
+                    self.cached_text_preview = None;
+                }
+            } else {
+                self.cached_text_preview = None;
+            }
+        }
+        self.cached_text_preview
+            .as_ref()
+            .map(|(_, surf, w, h)| (surf, *w, *h))
+    }
+
+    pub fn cached_active_text_size(&self) -> (f64, f64) {
+        if let Some(ref ov) = self.active_text {
+            if let Some((ref prev_spec, _, w, h)) = self.cached_text_preview {
+                if prev_spec == &ov.spec {
+                    return (w as f64, h as f64);
+                }
+            }
+            return (130.0, (ov.spec.font_size * 1.35).max(24.0));
+        }
+        (0.0, 0.0)
+    }
+
+    pub fn ensure_magic_surface(&mut self) -> Option<&ImageSurface> {
+        let Some(ref emask) = self.magic_erase_mask else {
+            self.cached_magic_surface = None;
+            self.magic_surface_dirty = false;
+            return None;
+        };
+        if emask.width != self.doc.width || emask.height != self.doc.height {
+            self.cached_magic_surface = None;
+            return None;
+        }
+        if self.magic_surface_dirty || self.cached_magic_surface.is_none() {
+            let w = emask.width as i32;
+            let h = emask.height as i32;
+            let mut surf = ImageSurface::create(Format::ARgb32, w, h).ok()?;
+            let stride = surf.stride() as usize;
+            {
+                let mut dst = surf.data().ok()?;
+                // Premultiplied burgundy ARGB32 (r=164, g=30, b=62, a=128)
+                let a = 128u8;
+                let pb = ((62u16 * 128 + 127) / 255) as u8;
+                let pg = ((30u16 * 128 + 127) / 255) as u8;
+                let pr = ((164u16 * 128 + 127) / 255) as u8;
+                let uw = emask.width as usize;
+                for y in 0..emask.height as usize {
+                    let srow = y * uw;
+                    let drow = y * stride;
+                    for x in 0..uw {
+                        let di = drow + x * 4;
+                        if emask.mask[srow + x] >= 128 {
+                            dst[di] = pb;
+                            dst[di + 1] = pg;
+                            dst[di + 2] = pr;
+                            dst[di + 3] = a;
+                        } else {
+                            dst[di] = 0;
+                            dst[di + 1] = 0;
+                            dst[di + 2] = 0;
+                            dst[di + 3] = 0;
+                        }
+                    }
+                }
+            }
+            surf.mark_dirty();
+            self.cached_magic_surface = Some(surf);
+            self.magic_surface_dirty = false;
+        }
+        self.cached_magic_surface.as_ref()
     }
 
     pub fn ensure_selection_contours(&mut self) -> &[(u32, u32, u32, u32)] {
@@ -287,11 +412,50 @@ impl AppState {
             full.blit_over(&buf, ov.x.round() as i32, ov.y.round() as i32, 1.0);
             self.doc.add_image_as_layer(lname, full);
             self.text_spec.text.clear();
+            self.cached_text_preview = None;
             self.sam_cache = None;
             self.invalidate();
             return true;
         }
         self.text_spec.text.clear();
+        self.cached_text_preview = None;
         false
     }
+}
+
+pub fn pixel_buffer_to_surface(buf: &PixelBuffer) -> Option<ImageSurface> {
+    let mut surface =
+        ImageSurface::create(Format::ARgb32, buf.width as i32, buf.height as i32).ok()?;
+    let stride = surface.stride() as usize;
+    {
+        let mut dst = surface.data().ok()?;
+        let w = buf.width as usize;
+        for y in 0..buf.height as usize {
+            let src_row = y * w * 4;
+            let dst_row = y * stride;
+            for x in 0..w {
+                let si = src_row + x * 4;
+                let di = dst_row + x * 4;
+                let a = buf.data[si + 3] as u16;
+                if a == 255 {
+                    dst[di] = buf.data[si + 2];
+                    dst[di + 1] = buf.data[si + 1];
+                    dst[di + 2] = buf.data[si];
+                    dst[di + 3] = 255;
+                } else if a == 0 {
+                    dst[di] = 0;
+                    dst[di + 1] = 0;
+                    dst[di + 2] = 0;
+                    dst[di + 3] = 0;
+                } else {
+                    dst[di] = ((buf.data[si + 2] as u16 * a + 127) / 255) as u8;
+                    dst[di + 1] = ((buf.data[si + 1] as u16 * a + 127) / 255) as u8;
+                    dst[di + 2] = ((buf.data[si] as u16 * a + 127) / 255) as u8;
+                    dst[di + 3] = a as u8;
+                }
+            }
+        }
+    }
+    surface.mark_dirty();
+    Some(surface)
 }

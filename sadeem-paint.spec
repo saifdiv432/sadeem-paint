@@ -1,7 +1,7 @@
 %global debug_package %{nil}
 
 Name:           sadeem-paint
-Version:        %{?pkg_version}%{!?pkg_version:1.3.0}
+Version:        %{?pkg_version}%{!?pkg_version:1.3.1}
 Release:        1
 Summary:        Sadeem Paint — Native Rust + GTK4/Libadwaita Drawing & Image Editing Studio
 License:        GPL-3.0-or-later
@@ -61,6 +61,11 @@ update-desktop-database %{_datadir}/applications >/dev/null 2>&1 || :
 %{_datadir}/icons/hicolor/scalable/apps/sadeem-paint.svg
 
 %changelog
+* Sun Dec 27 2026 Sadeem OS <saifdiv432@users.noreply.github.com> - 1.3.1-1
+- Fix SIGABRT RefCell double-borrow crash when switching away from Text tool after typing
+- Eliminate 120 Hz mouse-move layer/thumbnail rebuild bottleneck: decouple cursor/zoom updates from full UI sync, dirty-track layer panel & tab strip, render thumbnails directly via MemoryTexture without PNG round-trips or buffer clones
+- Cache Cairo composite surface, Pango live text preview, Magic Eraser overlay surface, and repeating checkerboard pattern for smooth 60-120 FPS drawing and instant window maximize/resize
+
 * Sat Dec 26 2026 Sadeem OS <saifdiv432@users.noreply.github.com> - 1.3.0-1
 - Upgrade primary offline AI background removal to ORMBG-1024 (Apache 2.0, 85 MB, crisp foliage/trees/portraits on 8 GB RAM)
 - Fix critical GTK4 Entry/gtk4::Text focus bug so typing in Arabic/RTL never triggers shortcuts or switches tools; Text tool now auto-creates dedicated Text layers

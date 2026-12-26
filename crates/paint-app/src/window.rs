@@ -29,7 +29,7 @@ use gtk4::{
 use libadwaita as adw;
 use libadwaita::prelude::*;
 use sadeem_paint_core::brush::{BlurMode, BrushKind};
-use sadeem_paint_core::buffer::{PixelBuffer, ResizeFilter};
+use sadeem_paint_core::buffer::PixelBuffer;
 use sadeem_paint_core::color::{Rgba, DEFAULT_PALETTE};
 use sadeem_paint_core::fill::GradientKind;
 use sadeem_paint_core::layer::{BlendMode, LayerKind};
@@ -64,16 +64,43 @@ fn gdk_to_rgba(c: gdk::RGBA) -> Rgba {
     )
 }
 
-fn make_thumbnail_image(buf: &PixelBuffer, size: i32) -> Image {
-    let scaled = buf.scale(size as u32, size as u32, ResizeFilter::Bilinear);
-    let img = Image::new();
-    img.set_pixel_size(size);
-    if let Ok(png) = scaled.to_png_bytes() {
-        let bytes = glib::Bytes::from_owned(png);
-        if let Ok(tex) = gdk::Texture::from_bytes(&bytes) {
-            img.set_paintable(Some(&tex));
+fn make_thumbnail_texture(buf: &PixelBuffer, size: i32) -> gdk::MemoryTexture {
+    let sz = size.max(1) as u32;
+    let mut data = vec![0u8; (sz * sz * 4) as usize];
+    let sw = buf.width.max(1) as f32;
+    let sh = buf.height.max(1) as f32;
+    let bw = buf.width as usize;
+    let bh = buf.height as usize;
+    for y in 0..sz {
+        let sy = (((y as f32 + 0.5) * sh / sz as f32).floor() as usize).min(bh.saturating_sub(1));
+        let srow = sy * bw * 4;
+        let drow = (y * sz) as usize * 4;
+        for x in 0..sz {
+            let sx = (((x as f32 + 0.5) * sw / sz as f32).floor() as usize).min(bw.saturating_sub(1));
+            let si = srow + sx * 4;
+            let di = drow + x as usize * 4;
+            if si + 3 < buf.data.len() {
+                data[di] = buf.data[si];
+                data[di + 1] = buf.data[si + 1];
+                data[di + 2] = buf.data[si + 2];
+                data[di + 3] = buf.data[si + 3];
+            }
         }
     }
+    let bytes = glib::Bytes::from_owned(data);
+    gdk::MemoryTexture::new(
+        sz as i32,
+        sz as i32,
+        gdk::MemoryFormat::R8g8b8a8,
+        &bytes,
+        (sz * 4) as usize,
+    )
+}
+
+fn image_from_texture(tex: &gdk::MemoryTexture, size: i32) -> Image {
+    let img = Image::new();
+    img.set_pixel_size(size);
+    img.set_paintable(Some(tex));
     img
 }
 
@@ -960,6 +987,8 @@ pub fn build_main_window(
         let t_strip_scroll = tab_strip_scroll.clone();
         let tbtns_sync = tool_buttons_rc.clone();
         let call_sync_c = call_sync.clone();
+        let last_tabs_sig: Rc<RefCell<Vec<(usize, String, bool)>>> = Rc::new(RefCell::new(Vec::new()));
+        let last_layers_sig: Rc<RefCell<(usize, u64, usize, bool)>> = Rc::new(RefCell::new((0, 0, usize::MAX, false)));
 
         Rc::new(move || {
             if *syncing.borrow() {
@@ -968,8 +997,10 @@ pub fn build_main_window(
             let Some((st_rc, canvas, page)) = get_tab() else {
                 return;
             };
+            let Ok(st) = st_rc.try_borrow() else {
+                return;
+            };
             *syncing.borrow_mut() = true;
-            let st = st_rc.borrow();
 
             let fname = st
                 .doc
@@ -1079,49 +1110,58 @@ pub fn build_main_window(
             btn_sel_crp_c.set_visible(has_sel);
             sel_banner_c.set_visible(show_magic_dock || has_sel || has_crop || has_live_shape);
 
-            // Rebuild Custom 100%-Localized Compact Tab Strip (auto-hidden when <= 1 tab!)
+            // Rebuild Custom 100%-Localized Compact Tab Strip ONLY when tab count, titles, or active tab changed!
             let n_pages = tv_tabs.n_pages();
             let show_tabs = n_pages > 1;
-            t_strip.set_visible(show_tabs);
-            t_strip_scroll.set_visible(show_tabs);
-            while let Some(child) = t_strip.first_child() {
-                t_strip.remove(&child);
+            let sel_page = tv_tabs.selected_page();
+            let mut cur_tabs_sig: Vec<(usize, String, bool)> = Vec::with_capacity(n_pages as usize);
+            for pi in 0..n_pages {
+                let pg = tv_tabs.nth_page(pi);
+                let is_active = sel_page.as_ref().map(|s| s == &pg).unwrap_or(false);
+                cur_tabs_sig.push((pg.as_ptr() as usize, pg.title().to_string(), is_active));
             }
-            if show_tabs {
-                let sel_page = tv_tabs.selected_page();
-                for pi in 0..n_pages {
-                    let pg = tv_tabs.nth_page(pi);
-                    let is_active = sel_page.as_ref().map(|s| s == &pg).unwrap_or(false);
-                    let pill = GtkBox::new(Orientation::Horizontal, 4);
-                    pill.add_css_class("sadeem-tab-pill");
-                    if is_active {
-                        pill.add_css_class("sadeem-tab-pill-active");
+            if *last_tabs_sig.borrow() != cur_tabs_sig {
+                *last_tabs_sig.borrow_mut() = cur_tabs_sig;
+                t_strip.set_visible(show_tabs);
+                t_strip_scroll.set_visible(show_tabs);
+                while let Some(child) = t_strip.first_child() {
+                    t_strip.remove(&child);
+                }
+                if show_tabs {
+                    for pi in 0..n_pages {
+                        let pg = tv_tabs.nth_page(pi);
+                        let is_active = sel_page.as_ref().map(|s| s == &pg).unwrap_or(false);
+                        let pill = GtkBox::new(Orientation::Horizontal, 4);
+                        pill.add_css_class("sadeem-tab-pill");
+                        if is_active {
+                            pill.add_css_class("sadeem-tab-pill-active");
+                        }
+                        let title_btn = Button::with_label(&pg.title());
+                        title_btn.add_css_class("flat");
+                        {
+                            let tv_c = tv_tabs.clone();
+                            let pg_c = pg.clone();
+                            title_btn.connect_clicked(move |_| {
+                                tv_c.set_selected_page(&pg_c);
+                            });
+                        }
+                        let close_btn = Button::from_icon_name("window-close-symbolic");
+                        close_btn.add_css_class("flat");
+                        close_btn.add_css_class("sadeem-tab-close");
+                        close_btn.set_tooltip_text(Some(tr(StrKey::CloseTab)));
+                        {
+                            let tv_c = tv_tabs.clone();
+                            let pg_c = pg.clone();
+                            let sy_c = call_sync_c.clone();
+                            close_btn.connect_clicked(move |_| {
+                                tv_c.close_page(&pg_c);
+                                sy_c();
+                            });
+                        }
+                        pill.append(&title_btn);
+                        pill.append(&close_btn);
+                        t_strip.append(&pill);
                     }
-                    let title_btn = Button::with_label(&pg.title());
-                    title_btn.add_css_class("flat");
-                    {
-                        let tv_c = tv_tabs.clone();
-                        let pg_c = pg.clone();
-                        title_btn.connect_clicked(move |_| {
-                            tv_c.set_selected_page(&pg_c);
-                        });
-                    }
-                    let close_btn = Button::from_icon_name("window-close-symbolic");
-                    close_btn.add_css_class("flat");
-                    close_btn.add_css_class("sadeem-tab-close");
-                    close_btn.set_tooltip_text(Some(tr(StrKey::CloseTab)));
-                    {
-                        let tv_c = tv_tabs.clone();
-                        let pg_c = pg.clone();
-                        let sy_c = call_sync_c.clone();
-                        close_btn.connect_clicked(move |_| {
-                            tv_c.close_page(&pg_c);
-                            sy_c();
-                        });
-                    }
-                    pill.append(&title_btn);
-                    pill.append(&close_btn);
-                    t_strip.append(&pill);
                 }
             }
 
@@ -1134,174 +1174,214 @@ pub fn build_main_window(
                 }
             }
 
-            // Rebuild Photoshop-style Layer Stack with live thumbnails, masks, locks & adjustment icons!
-            while let Some(child) = l_box.first_child() {
-                l_box.remove(&child);
-            }
+            // Rebuild Layer Stack ONLY when layers/pixels/active-layer/mask-mode actually changed,
+            // and sample 28×28 thumbnails directly without cloning full 3.7 MB buffers or encoding PNGs!
             let active_idx = st.doc.active_layer;
             let editing_mask = st.doc.editing_mask;
-            let layers_meta: Vec<_> = st
-                .doc
-                .layers
-                .iter()
-                .enumerate()
-                .rev()
-                .map(|(i, l)| {
-                    (
-                        i,
-                        l.name.clone(),
-                        l.visible,
-                        l.locked,
-                        l.opacity,
-                        matches!(l.kind, LayerKind::Adjustment(_)),
-                        l.effects.any_enabled(),
-                        l.buffer.clone(),
-                        l.mask.clone(),
-                    )
-                })
-                .collect();
-            drop(st);
-
-            for (idx, name, vis, locked, op, is_adj, has_fx, buf, mask_opt) in layers_meta {
-                let row = GtkBox::new(Orientation::Horizontal, 5);
-                row.add_css_class("sadeem-layer-row");
-                if idx == active_idx {
-                    row.add_css_class("sadeem-layer-row-active");
-                }
-
-                // Visibility eye
-                let eye = ToggleButton::new();
-                eye.set_icon_name(if vis { "view-reveal-symbolic" } else { "view-conceal-symbolic" });
-                eye.set_active(vis);
-                eye.add_css_class("flat");
-                {
-                    let st_v = st_rc.clone();
-                    let cv_v = canvas.clone();
-                    eye.connect_toggled(move |b| {
-                        let mut s = st_v.borrow_mut();
-                        s.doc.set_layer_visibility(idx, b.is_active());
-                        s.invalidate();
-                        b.set_icon_name(if b.is_active() {
-                            "view-reveal-symbolic"
+            let layers_sig = (page.as_ptr() as usize, st.ui_layers_rev, active_idx, editing_mask);
+            if *last_layers_sig.borrow() != layers_sig {
+                *last_layers_sig.borrow_mut() = layers_sig;
+                let layers_meta: Vec<_> = st
+                    .doc
+                    .layers
+                    .iter()
+                    .enumerate()
+                    .rev()
+                    .map(|(i, l)| {
+                        let is_adj = matches!(l.kind, LayerKind::Adjustment(_));
+                        let thumb_tex = if is_adj {
+                            None
                         } else {
-                            "view-conceal-symbolic"
-                        });
-                        drop(s);
-                        cv_v.queue_draw();
-                    });
+                            Some(make_thumbnail_texture(&l.buffer, 28))
+                        };
+                        let mask_tex = l.mask.as_ref().map(|m| make_thumbnail_texture(m, 26));
+                        (
+                            i,
+                            l.name.clone(),
+                            l.visible,
+                            l.locked,
+                            l.opacity,
+                            is_adj,
+                            l.effects.any_enabled(),
+                            thumb_tex,
+                            mask_tex,
+                        )
+                    })
+                    .collect();
+                drop(st);
+
+                while let Some(child) = l_box.first_child() {
+                    l_box.remove(&child);
                 }
 
-                // Layer content thumbnail (clicking edits Layer Pixels or Adjustment sliders)
-                let thumb_btn = Button::new();
-                thumb_btn.add_css_class("flat");
-                thumb_btn.add_css_class("sadeem-thumb-frame");
-                if idx == active_idx && !editing_mask {
-                    thumb_btn.add_css_class("sadeem-thumb-editing");
-                }
-                if is_adj {
-                    let ic = Image::from_icon_name(ICON_ADJUSTMENT);
-                    ic.set_pixel_size(24);
-                    thumb_btn.set_child(Some(&ic));
-                } else {
-                    thumb_btn.set_child(Some(&make_thumbnail_image(&buf, 28)));
-                }
-                {
-                    let st_t = st_rc.clone();
-                    let cv_t = canvas.clone();
-                    let sy_t = call_sync_c.clone();
-                    let win_t = win_c.clone();
-                    thumb_btn.connect_clicked(move |_| {
-                        let mut s = st_t.borrow_mut();
-                        s.doc.commit_overlays();
-                        s.doc.active_layer = idx;
-                        s.doc.editing_mask = false;
-                        drop(s);
-                        cv_t.queue_draw();
-                        sy_t();
-                        if is_adj {
-                            show_adjustment_dialog(&win_t, st_t.clone(), cv_t.clone(), sy_t.clone(), false);
-                        }
-                    });
-                }
-
-                row.append(&eye);
-                row.append(&thumb_btn);
-
-                // Optional Mask thumbnail (clicking enters Mask Editing mode!)
-                if let Some(mbuf) = mask_opt {
-                    let mask_btn = Button::new();
-                    mask_btn.add_css_class("flat");
-                    mask_btn.add_css_class("sadeem-thumb-frame");
-                    mask_btn.set_tooltip_text(Some(tr(StrKey::LayerMask)));
-                    if idx == active_idx && editing_mask {
-                        mask_btn.add_css_class("sadeem-thumb-editing");
+                for (idx, name, vis, locked, op, is_adj, has_fx, thumb_tex, mask_tex) in layers_meta {
+                    let row = GtkBox::new(Orientation::Horizontal, 5);
+                    row.add_css_class("sadeem-layer-row");
+                    if idx == active_idx {
+                        row.add_css_class("sadeem-layer-row-active");
                     }
-                    mask_btn.set_child(Some(&make_thumbnail_image(&mbuf, 26)));
-                    let st_m = st_rc.clone();
-                    let cv_m = canvas.clone();
-                    let sy_m = call_sync_c.clone();
-                    mask_btn.connect_clicked(move |_| {
-                        let mut s = st_m.borrow_mut();
-                        s.doc.commit_overlays();
-                        s.doc.active_layer = idx;
-                        s.doc.editing_mask = true;
-                        drop(s);
-                        cv_m.queue_draw();
-                        sy_m();
-                    });
-                    row.append(&mask_btn);
-                }
 
-                // Layer name + opacity + fx tag
-                let tag = if has_fx { " fx" } else { "" };
-                let name_btn = Button::with_label(&format!(
-                    "{name}{tag} ({}%)",
-                    (op * 100.0).round() as i32
-                ));
-                name_btn.add_css_class("flat");
-                name_btn.set_hexpand(true);
-                if let Some(lbl) = name_btn.child().and_then(|w| w.downcast::<Label>().ok()) {
-                    lbl.set_xalign(0.0);
-                    lbl.set_ellipsize(pango::EllipsizeMode::End);
-                }
-                {
-                    let st_s = st_rc.clone();
-                    let cv_s = canvas.clone();
-                    let sy_s = call_sync_c.clone();
-                    name_btn.connect_clicked(move |_| {
-                        let mut s = st_s.borrow_mut();
-                        s.doc.commit_overlays();
-                        s.doc.active_layer = idx;
-                        s.doc.editing_mask = false;
-                        drop(s);
-                        cv_s.queue_draw();
-                        sy_s();
-                    });
-                }
+                    // Visibility eye
+                    let eye = ToggleButton::new();
+                    eye.set_icon_name(if vis { "view-reveal-symbolic" } else { "view-conceal-symbolic" });
+                    eye.set_active(vis);
+                    eye.add_css_class("flat");
+                    {
+                        let st_v = st_rc.clone();
+                        let cv_v = canvas.clone();
+                        eye.connect_toggled(move |b| {
+                            let mut s = st_v.borrow_mut();
+                            s.doc.set_layer_visibility(idx, b.is_active());
+                            s.invalidate();
+                            b.set_icon_name(if b.is_active() {
+                                "view-reveal-symbolic"
+                            } else {
+                                "view-conceal-symbolic"
+                            });
+                            drop(s);
+                            cv_v.queue_draw();
+                        });
+                    }
 
-                // Lock / Unlock button 🔒
-                let lock_btn = ToggleButton::new();
-                lock_btn.set_icon_name(if locked { ICON_LOCK } else { ICON_UNLOCK });
-                lock_btn.set_active(locked);
-                lock_btn.add_css_class("flat");
-                {
-                    let st_lk = st_rc.clone();
-                    let sy_lk = call_sync_c.clone();
-                    lock_btn.connect_toggled(move |b| {
-                        st_lk.borrow_mut().doc.set_layer_locked(idx, b.is_active());
-                        sy_lk();
-                    });
-                }
+                    // Layer content thumbnail (clicking edits Layer Pixels or Adjustment sliders)
+                    let thumb_btn = Button::new();
+                    thumb_btn.add_css_class("flat");
+                    thumb_btn.add_css_class("sadeem-thumb-frame");
+                    if idx == active_idx && !editing_mask {
+                        thumb_btn.add_css_class("sadeem-thumb-editing");
+                    }
+                    if let Some(ref tex) = thumb_tex {
+                        thumb_btn.set_child(Some(&image_from_texture(tex, 28)));
+                    } else {
+                        let ic = Image::from_icon_name(ICON_ADJUSTMENT);
+                        ic.set_pixel_size(24);
+                        thumb_btn.set_child(Some(&ic));
+                    }
+                    {
+                        let st_t = st_rc.clone();
+                        let cv_t = canvas.clone();
+                        let sy_t = call_sync_c.clone();
+                        let win_t = win_c.clone();
+                        thumb_btn.connect_clicked(move |_| {
+                            let mut s = st_t.borrow_mut();
+                            s.doc.commit_overlays();
+                            s.doc.active_layer = idx;
+                            s.doc.editing_mask = false;
+                            drop(s);
+                            cv_t.queue_draw();
+                            sy_t();
+                            if is_adj {
+                                show_adjustment_dialog(&win_t, st_t.clone(), cv_t.clone(), sy_t.clone(), false);
+                            }
+                        });
+                    }
 
-                row.append(&name_btn);
-                row.append(&lock_btn);
-                l_box.append(&row);
+                    row.append(&eye);
+                    row.append(&thumb_btn);
+
+                    // Optional Mask thumbnail (clicking enters Mask Editing mode!)
+                    if let Some(ref mtex) = mask_tex {
+                        let mask_btn = Button::new();
+                        mask_btn.add_css_class("flat");
+                        mask_btn.add_css_class("sadeem-thumb-frame");
+                        mask_btn.set_tooltip_text(Some(tr(StrKey::LayerMask)));
+                        if idx == active_idx && editing_mask {
+                            mask_btn.add_css_class("sadeem-thumb-editing");
+                        }
+                        mask_btn.set_child(Some(&image_from_texture(mtex, 26)));
+                        let st_m = st_rc.clone();
+                        let cv_m = canvas.clone();
+                        let sy_m = call_sync_c.clone();
+                        mask_btn.connect_clicked(move |_| {
+                            let mut s = st_m.borrow_mut();
+                            s.doc.commit_overlays();
+                            s.doc.active_layer = idx;
+                            s.doc.editing_mask = true;
+                            drop(s);
+                            cv_m.queue_draw();
+                            sy_m();
+                        });
+                        row.append(&mask_btn);
+                    }
+
+                    // Layer name + opacity + fx tag
+                    let tag = if has_fx { " fx" } else { "" };
+                    let name_btn = Button::with_label(&format!(
+                        "{name}{tag} ({}%)",
+                        (op * 100.0).round() as i32
+                    ));
+                    name_btn.add_css_class("flat");
+                    name_btn.set_hexpand(true);
+                    if let Some(lbl) = name_btn.child().and_then(|w| w.downcast::<Label>().ok()) {
+                        lbl.set_xalign(0.0);
+                        lbl.set_ellipsize(pango::EllipsizeMode::End);
+                    }
+                    {
+                        let st_s = st_rc.clone();
+                        let cv_s = canvas.clone();
+                        let sy_s = call_sync_c.clone();
+                        name_btn.connect_clicked(move |_| {
+                            let mut s = st_s.borrow_mut();
+                            s.doc.commit_overlays();
+                            s.doc.active_layer = idx;
+                            s.doc.editing_mask = false;
+                            drop(s);
+                            cv_s.queue_draw();
+                            sy_s();
+                        });
+                    }
+
+                    // Lock / Unlock button 🔒
+                    let lock_btn = ToggleButton::new();
+                    lock_btn.set_icon_name(if locked { ICON_LOCK } else { ICON_UNLOCK });
+                    lock_btn.set_active(locked);
+                    lock_btn.add_css_class("flat");
+                    {
+                        let st_lk = st_rc.clone();
+                        let sy_lk = call_sync_c.clone();
+                        lock_btn.connect_toggled(move |b| {
+                            let mut s = st_lk.borrow_mut();
+                            s.doc.set_layer_locked(idx, b.is_active());
+                            s.mark_layers_dirty();
+                            drop(s);
+                            sy_lk();
+                        });
+                    }
+
+                    row.append(&name_btn);
+                    row.append(&lock_btn);
+                    l_box.append(&row);
+                }
+            } else {
+                drop(st);
             }
 
             *syncing.borrow_mut() = false;
         })
     };
     *sync_ui_slot.borrow_mut() = Some(sync_ui.clone());
+
+    // Lightweight O(1) cursor & zoom updaters (NEVER rebuild layer list or thumbnails!)
+    let update_cursor_lbl: Rc<dyn Fn(i32, i32)> = {
+        let lc = lbl_cursor.clone();
+        Rc::new(move |cx, cy| {
+            lc.set_text(&format!("{cx}, {cy} px"));
+        })
+    };
+    let update_zoom_ui: Rc<dyn Fn(f64)> = {
+        let lz = lbl_zoom.clone();
+        let zs = zoom_scale.clone();
+        let sync_z = syncing_ui.clone();
+        Rc::new(move |z| {
+            let zpct = (z * 100.0).round();
+            lz.set_text(&format!("{}%", zpct as i32));
+            if !*sync_z.borrow() {
+                *sync_z.borrow_mut() = true;
+                zs.set_value(zpct.clamp(10.0, 800.0));
+                *sync_z.borrow_mut() = false;
+            }
+        })
+    };
 
     // ---- Tab Factory: creates a complete independent Document Tab ----
     let create_tab = {
@@ -1310,6 +1390,8 @@ pub fn build_main_window(
         let win_c = window.clone();
         let to_c = toast_overlay.clone();
         let sy_c = call_sync.clone();
+        let cur_c = update_cursor_lbl.clone();
+        let zm_c = update_zoom_ui.clone();
         let busy_c = set_ai_busy.clone();
         let te_c = text_entry.clone();
         Rc::new(move |doc: Document| {
@@ -1322,6 +1404,8 @@ pub fn build_main_window(
             let canvas_slot: Rc<RefCell<Option<DrawingArea>>> = Rc::new(RefCell::new(None));
             let cbs = Rc::new(CanvasCallbacks {
                 on_ui_sync: sy_c.clone(),
+                on_cursor_moved: cur_c.clone(),
+                on_zoom_changed: zm_c.clone(),
                 on_locked_edit_attempt: {
                     let w = win_c.clone();
                     let s = st_rc.clone();
@@ -1466,20 +1550,27 @@ pub fn build_main_window(
             }
             if b.is_active() {
                 if let Some((st_rc, cv, _)) = get_t() {
-                    let mut st = st_rc.borrow_mut();
-                    if st.tool != tool {
-                        if st.commit_active_text(tr(StrKey::TextLayerPrefix)) {
-                            te_c.set_text("");
+                    let mut committed_text = false;
+                    {
+                        let mut st = st_rc.borrow_mut();
+                        if st.tool != tool {
+                            if st.commit_active_text(tr(StrKey::TextLayerPrefix)) {
+                                committed_text = true;
+                            }
+                            st.doc.commit_overlays();
+                            st.crop_rect = None;
+                            st.tool = tool;
+                            if tool == Tool::MagicEraser && st.brush_size < 18.0 {
+                                st.brush_size = 36.0;
+                            }
+                            st.invalidate();
                         }
-                        st.doc.commit_overlays();
-                        st.crop_rect = None;
-                        st.tool = tool;
-                        if tool == Tool::MagicEraser && st.brush_size < 18.0 {
-                            st.brush_size = 36.0;
-                        }
-                        st.invalidate();
                     }
-                    drop(st);
+                    // CRITICAL: Drop `st` borrow BEFORE mutating `text_entry` so GTK's synchronous
+                    // `changed` signal NEVER re-enters `st_rc.borrow_mut()`!
+                    if committed_text {
+                        te_c.set_text("");
+                    }
                     cv.queue_draw();
                     sy_c();
                     if tool == Tool::Text {
@@ -1807,7 +1898,9 @@ pub fn build_main_window(
             let cb = chk_text_bg.clone();
             Rc::new(move || {
                 if let Some((st_rc, cv, _)) = get_t() {
-                    let mut st = st_rc.borrow_mut();
+                    let Ok(mut st) = st_rc.try_borrow_mut() else {
+                        return;
+                    };
                     st.text_spec.text = te.text().to_string();
                     st.text_spec.font_family = fonts
                         .get(fd.selected() as usize)

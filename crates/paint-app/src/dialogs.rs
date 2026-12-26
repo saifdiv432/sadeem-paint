@@ -115,6 +115,7 @@ pub fn show_original_protected_dialog(
             let mut st = state.borrow_mut();
             let idx = st.doc.active_layer;
             st.doc.set_layer_locked(idx, false);
+            st.mark_layers_dirty();
             drop(st);
             canvas.queue_draw();
             on_sync();

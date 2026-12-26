@@ -6,9 +6,11 @@
 //! - Aspect-locked interactive Crop + Enter support
 //! - Zero-glitch resize auto-centering on maximize/unmaximize
 
-use crate::state::{ActiveTextOverlay, AppState, CanvasResizeHandle, CropAspect, ShapeHandle, Tool};
-use crate::text_render::render_text_to_buffer;
-use cairo::{Context, Filter, Format, ImageSurface};
+use crate::state::{
+    pixel_buffer_to_surface, ActiveTextOverlay, AppState, CanvasResizeHandle, CropAspect,
+    ShapeHandle, Tool,
+};
+use cairo::{Context, Extend, Filter, Format, ImageSurface, SurfacePattern};
 use gtk4::gdk;
 use gtk4::prelude::*;
 use gtk4::{
@@ -25,6 +27,8 @@ const RULER_THICKNESS: f64 = 22.0;
 
 pub struct CanvasCallbacks {
     pub on_ui_sync: Rc<dyn Fn()>,
+    pub on_cursor_moved: Rc<dyn Fn(i32, i32)>,
+    pub on_zoom_changed: Rc<dyn Fn(f64)>,
     pub on_locked_edit_attempt: Rc<dyn Fn()>,
     pub on_text_focus_request: Rc<dyn Fn(bool)>,
     pub on_smart_select_click: Rc<dyn Fn(f32, f32, bool, bool)>,
@@ -96,9 +100,7 @@ fn hit_text_scale_handle(
         return false;
     };
     let (ox, oy) = canvas_origin(state, view_w, view_h);
-    let (bw, bh) = render_text_to_buffer(&ov.spec)
-        .map(|b| (b.width as f64, b.height as f64))
-        .unwrap_or((130.0, ov.spec.font_size * 1.35));
+    let (bw, bh) = state.cached_active_text_size();
     let hx = ox + (ov.x as f64 + bw) * state.zoom;
     let hy = oy + (ov.y as f64 + bh) * state.zoom;
     (vx - hx).abs() <= 10.0 && (vy - hy).abs() <= 10.0
@@ -132,30 +134,7 @@ fn hit_resize_handle(
 }
 
 pub fn buffer_to_cairo_surface(buf: &PixelBuffer) -> Option<ImageSurface> {
-    let mut surface =
-        ImageSurface::create(Format::ARgb32, buf.width as i32, buf.height as i32).ok()?;
-    let stride = surface.stride() as usize;
-    {
-        let mut dst = surface.data().ok()?;
-        for y in 0..buf.height as usize {
-            let src_row = y * buf.width as usize * 4;
-            let dst_row = y * stride;
-            for x in 0..buf.width as usize {
-                let si = src_row + x * 4;
-                let di = dst_row + x * 4;
-                let r = buf.data[si] as u16;
-                let g = buf.data[si + 1] as u16;
-                let b = buf.data[si + 2] as u16;
-                let a = buf.data[si + 3] as u16;
-                dst[di] = ((b * a + 127) / 255) as u8;
-                dst[di + 1] = ((g * a + 127) / 255) as u8;
-                dst[di + 2] = ((r * a + 127) / 255) as u8;
-                dst[di + 3] = a as u8;
-            }
-        }
-    }
-    surface.mark_dirty();
-    Some(surface)
+    pixel_buffer_to_surface(buf)
 }
 
 fn is_editing_tool(tool: Tool) -> bool {
@@ -188,15 +167,17 @@ pub fn build_canvas_widget(state: Rc<RefCell<AppState>>, cbs: Rc<CanvasCallbacks
         });
     }
 
-    // Smooth auto-fit & recentering whenever window resizes (maximize/unmaximize) without jumping!
+    // Smooth auto-fit & recentering whenever window resizes (maximize/unmaximize) without jumping or rebuilding layers!
     {
         let st_rc = state.clone();
-        let sync = cbs.on_ui_sync.clone();
+        let on_zoom = cbs.on_zoom_changed.clone();
         area.connect_resize(move |_da, w, h| {
             if w < 100 || h < 100 {
                 return;
             }
-            let mut st = st_rc.borrow_mut();
+            let Ok(mut st) = st_rc.try_borrow_mut() else {
+                return;
+            };
             if !st.user_panned_or_zoomed {
                 let avail_w = (w as f64 - 80.0).max(80.0);
                 let avail_h = (h as f64 - 80.0).max(80.0);
@@ -212,23 +193,28 @@ pub fn build_canvas_widget(state: Rc<RefCell<AppState>>, cbs: Rc<CanvasCallbacks
                 st.pan_x = st.pan_x.clamp(-max_px, max_px);
                 st.pan_y = st.pan_y.clamp(-max_py, max_py);
             }
+            let z = st.zoom;
             drop(st);
-            sync();
+            on_zoom(z);
         });
     }
 
-    // Motion tracking
+    // Motion tracking (O(1) lightweight — NEVER triggers layer thumbnail/widget rebuilds!)
     {
         let motion = EventControllerMotion::new();
         let st_rc = state.clone();
         let area_c = area.clone();
-        let sync = cbs.on_ui_sync.clone();
+        let on_cur = cbs.on_cursor_moved.clone();
         motion.connect_motion(move |_, vx, vy| {
-            let mut st = st_rc.borrow_mut();
+            let Ok(mut st) = st_rc.try_borrow_mut() else {
+                return;
+            };
             let vw = area_c.width() as f64;
             let vh = area_c.height() as f64;
             let (dx, dy) = view_to_doc(&st, vw, vh, vx, vy);
-            st.cursor_doc_pos = Some((dx.floor() as i32, dy.floor() as i32));
+            let cx = dx.floor() as i32;
+            let cy = dy.floor() as i32;
+            st.cursor_doc_pos = Some((cx, cy));
             let cursor_name = if st.space_panning || st.is_panning {
                 "grab"
             } else if let Some(sh) = hit_shape_handle(&st, vw, vh, vx, vy) {
@@ -255,39 +241,44 @@ pub fn build_canvas_widget(state: Rc<RefCell<AppState>>, cbs: Rc<CanvasCallbacks
                 }
             };
             area_c.set_cursor_from_name(Some(cursor_name));
-            let need_cursor_ring = matches!(
-                st.tool,
-                Tool::Brush | Tool::Eraser | Tool::MagicEraser | Tool::BlurBrush
-            );
+            let need_redraw = st.show_rulers
+                || matches!(
+                    st.tool,
+                    Tool::Brush | Tool::Eraser | Tool::MagicEraser | Tool::BlurBrush
+                );
             drop(st);
-            if need_cursor_ring {
+            if need_redraw {
                 area_c.queue_draw();
             }
-            sync();
+            on_cur(cx, cy);
         });
         area.add_controller(motion);
     }
 
-    // Scroll zoom/pan
+    // Scroll zoom/pan (lightweight zoom update — zero layer rebuilds!)
     {
         let scroll = EventControllerScroll::new(EventControllerScrollFlags::BOTH_AXES);
         let st_rc = state.clone();
         let area_c = area.clone();
-        let sync = cbs.on_ui_sync.clone();
+        let on_zoom = cbs.on_zoom_changed.clone();
         scroll.connect_scroll(move |ctrl, dx, dy| {
             let mods = ctrl.current_event_state();
             let mut st = st_rc.borrow_mut();
             st.user_panned_or_zoomed = true;
-            if mods.contains(gdk::ModifierType::CONTROL_MASK) {
+            let zoomed = mods.contains(gdk::ModifierType::CONTROL_MASK);
+            if zoomed {
                 let factor = if dy < 0.0 { 1.16 } else { 1.0 / 1.16 };
                 st.zoom = (st.zoom * factor).clamp(0.1, 32.0);
             } else {
                 st.pan_x -= dx * 28.0;
                 st.pan_y -= dy * 28.0;
             }
+            let z = st.zoom;
             drop(st);
             area_c.queue_draw();
-            sync();
+            if zoomed {
+                on_zoom(z);
+            }
             gtk4::glib::Propagation::Stop
         });
         area.add_controller(scroll);
@@ -306,7 +297,8 @@ pub fn build_canvas_widget(state: Rc<RefCell<AppState>>, cbs: Rc<CanvasCallbacks
             match st.tool {
                 Tool::Eyedropper => {
                     if dx >= 0.0 && dy >= 0.0 && (dx as u32) < st.doc.width && (dy as u32) < st.doc.height {
-                        st.color2 = st.doc.pick_color(dx as u32, dy as u32);
+                        let px = st.ensure_composite().get_pixel(dx as u32, dy as u32);
+                        st.color2 = px;
                     }
                 }
                 Tool::Zoom => {
@@ -423,12 +415,10 @@ pub fn build_canvas_widget(state: Rc<RefCell<AppState>>, cbs: Rc<CanvasCallbacks
 
             match st.tool {
                 Tool::Move => {
-                    // 1. Live text overlay under cursor
+                    // 1. Live text overlay under cursor (uses cached size — zero Pango re-shaping!)
+                    let (tbw, tbh) = st.cached_active_text_size();
                     let hit_text = st.active_text.as_ref().map_or(false, |ov| {
-                        let (bw, bh) = render_text_to_buffer(&ov.spec)
-                            .map(|b| (b.width as f32, b.height as f32))
-                            .unwrap_or((120.0, 44.0));
-                        dx >= ov.x - 10.0 && dx <= ov.x + bw + 10.0 && dy >= ov.y - 10.0 && dy <= ov.y + bh + 10.0
+                        dx >= ov.x - 10.0 && dx <= ov.x + tbw as f32 + 10.0 && dy >= ov.y - 10.0 && dy <= ov.y + tbh as f32 + 10.0
                     });
                     if hit_text {
                         if let Some(ref ov) = st.active_text {
@@ -497,6 +487,7 @@ pub fn build_canvas_widget(state: Rc<RefCell<AppState>>, cbs: Rc<CanvasCallbacks
                         .get_or_insert_with(|| SelectionMask::empty(w, h));
                     mask.paint_circle(dx, dy, rad);
                     st.magic_erase_last = Some((dx, dy));
+                    st.mark_magic_dirty();
                 }
                 Tool::Brush | Tool::Eraser | Tool::BlurBrush => {
                     let settings = st.current_brush_settings(false);
@@ -514,7 +505,7 @@ pub fn build_canvas_widget(state: Rc<RefCell<AppState>>, cbs: Rc<CanvasCallbacks
                 }
                 Tool::Eyedropper => {
                     if dx >= 0.0 && dy >= 0.0 && (dx as u32) < st.doc.width && (dy as u32) < st.doc.height {
-                        let c = st.doc.pick_color(dx as u32, dy as u32);
+                        let c = st.ensure_composite().get_pixel(dx as u32, dy as u32);
                         st.set_active_color(c);
                     }
                 }
@@ -647,12 +638,10 @@ pub fn build_canvas_widget(state: Rc<RefCell<AppState>>, cbs: Rc<CanvasCallbacks
                         area_b.queue_draw();
                         return;
                     }
-                    // Check if dragging existing live text to reposition it
+                    // Check if dragging existing live text to reposition it (cached size — zero Pango re-shaping!)
+                    let (tbw, tbh) = st.cached_active_text_size();
                     let hit_existing = st.active_text.as_ref().map_or(false, |ov| {
-                        let (bw, bh) = render_text_to_buffer(&ov.spec)
-                            .map(|b| (b.width as f32, b.height as f32))
-                            .unwrap_or((120.0, 44.0));
-                        dx >= ov.x - 10.0 && dx <= ov.x + bw + 10.0 && dy >= ov.y - 10.0 && dy <= ov.y + bh + 10.0
+                        dx >= ov.x - 10.0 && dx <= ov.x + tbw as f32 + 10.0 && dy >= ov.y - 10.0 && dy <= ov.y + tbh as f32 + 10.0
                     });
                     if hit_existing {
                         if let Some(ref ov) = st.active_text {
@@ -763,12 +752,11 @@ pub fn build_canvas_widget(state: Rc<RefCell<AppState>>, cbs: Rc<CanvasCallbacks
                             fl.y = (dy - off_y).round() as i32;
                             st.invalidate();
                         }
-                    } else if let Some((ref snap_buf, ref snap_mask, (sx0, sy0))) = st.moving_layer_snapshot {
+                    } else if let Some((sb, sm, (sx0, sy0))) = st.moving_layer_snapshot.take() {
                         let shift_x = (dx - sx0).round() as i32;
                         let shift_y = (dy - sy0).round() as i32;
-                        let sb = snap_buf.clone();
-                        let sm = snap_mask.clone();
                         st.doc.preview_active_layer_move(&sb, sm.as_ref(), shift_x, shift_y);
+                        st.moving_layer_snapshot = Some((sb, sm, (sx0, sy0)));
                         st.invalidate();
                     }
                 }
@@ -782,6 +770,7 @@ pub fn build_canvas_widget(state: Rc<RefCell<AppState>>, cbs: Rc<CanvasCallbacks
                         .get_or_insert_with(|| SelectionMask::empty(w, h));
                     mask.paint_stroke(prev.0, prev.1, dx, dy, rad);
                     st.magic_erase_last = Some((dx, dy));
+                    st.mark_magic_dirty();
                 }
                 Tool::Brush | Tool::Eraser | Tool::BlurBrush => {
                     let settings = st.current_brush_settings(false);
@@ -901,9 +890,10 @@ pub fn build_canvas_widget(state: Rc<RefCell<AppState>>, cbs: Rc<CanvasCallbacks
                 }
                 _ => {}
             }
+            let (cx_i, cy_i) = (dx.floor() as i32, dy.floor() as i32);
             drop(st);
             area_u.queue_draw();
-            (cbs_u.on_ui_sync)();
+            (cbs_u.on_cursor_moved)(cx_i, cy_i);
         });
 
         let st_e = state.clone();
@@ -1027,36 +1017,40 @@ fn draw_viewport(cr: &Context, st: &mut AppState, vw: f64, vh: f64) {
     cr.clip();
     draw_checkerboard(cr, ox, oy, cw, ch, 10.0);
 
-    // 3. Composite image
-    let comp = st.ensure_composite();
-    if let Some(surface) = buffer_to_cairo_surface(comp) {
+    // 3. Cached Composite Cairo Surface (zero per-frame pixel conversion on pan/zoom/hover!)
+    let zoom_f = st.zoom;
+    if let Some(surface) = st.ensure_composite_surface() {
         let _ = cr.save();
         cr.translate(ox, oy);
-        cr.scale(st.zoom, st.zoom);
-        let _ = cr.set_source_surface(&surface, 0.0, 0.0);
+        cr.scale(zoom_f, zoom_f);
+        let _ = cr.set_source_surface(surface, 0.0, 0.0);
         cr.source()
-            .set_filter(if st.zoom >= 3.0 { Filter::Nearest } else { Filter::Good });
+            .set_filter(if zoom_f >= 3.0 { Filter::Nearest } else { Filter::Good });
         let _ = cr.paint();
         let _ = cr.restore();
     }
 
-    // 4. Live Text overlay + crisp interactive anchor frame & caret when empty
-    if let Some(ref ov) = st.active_text {
-        let tx = ox + ov.x as f64 * st.zoom;
-        let ty = oy + ov.y as f64 * st.zoom;
-        if let Some(buf) = render_text_to_buffer(&ov.spec) {
-            if let Some(tsurf) = buffer_to_cairo_surface(&buf) {
-                let _ = cr.save();
-                cr.translate(tx, ty);
-                cr.scale(st.zoom, st.zoom);
-                let _ = cr.set_source_surface(&tsurf, 0.0, 0.0);
-                let _ = cr.paint();
-                let _ = cr.restore();
-            }
-            draw_accent_dashed_box(cr, tx, ty, buf.width as f64 * st.zoom, buf.height as f64 * st.zoom);
+    // 4. Cached Live Text overlay + crisp interactive anchor frame & caret when empty
+    if let Some((ov_x, ov_y, font_size)) = st
+        .active_text
+        .as_ref()
+        .map(|ov| (ov.x as f64, ov.y as f64, ov.spec.font_size))
+    {
+        let tx = ox + ov_x * zoom_f;
+        let ty = oy + ov_y * zoom_f;
+        if let Some((tsurf, bw, bh)) = st.ensure_text_preview() {
+            let _ = cr.save();
+            cr.translate(tx, ty);
+            cr.scale(zoom_f, zoom_f);
+            let _ = cr.set_source_surface(tsurf, 0.0, 0.0);
+            let _ = cr.paint();
+            let _ = cr.restore();
+            let sw = bw as f64 * zoom_f;
+            let sh = bh as f64 * zoom_f;
+            draw_accent_dashed_box(cr, tx, ty, sw, sh);
             // Draggable bottom-right font-size handle!
-            let hx = tx + buf.width as f64 * st.zoom;
-            let hy = ty + buf.height as f64 * st.zoom;
+            let hx = tx + sw;
+            let hy = ty + sh;
             cr.set_source_rgba(1.0, 1.0, 1.0, 0.96);
             cr.rectangle(hx - 4.5, hy - 4.5, 9.0, 9.0);
             let _ = cr.fill_preserve();
@@ -1065,8 +1059,8 @@ fn draw_viewport(cr: &Context, st: &mut AppState, vw: f64, vh: f64) {
             let _ = cr.stroke();
         } else {
             // Visible insertion cursor box even before first character is typed!
-            let h = (ov.spec.font_size * 1.35 * st.zoom).max(24.0);
-            let w = (130.0 * st.zoom).max(90.0);
+            let h = (font_size * 1.35 * zoom_f).max(24.0);
+            let w = (130.0 * zoom_f).max(90.0);
             draw_accent_dashed_box(cr, tx, ty, w, h);
             cr.set_source_rgba(0.75, 0.18, 0.32, 0.95);
             cr.set_line_width(2.0);
@@ -1076,28 +1070,14 @@ fn draw_viewport(cr: &Context, st: &mut AppState, vw: f64, vh: f64) {
         }
     }
 
-    // 4.5 AI Magic Eraser painted burgundy mask overlay
-    if let Some(ref emask) = st.magic_erase_mask {
-        if emask.width == st.doc.width && emask.height == st.doc.height {
-            let mut ov_buf = PixelBuffer::transparent(emask.width, emask.height);
-            for (i, &m) in emask.mask.iter().enumerate() {
-                if m >= 128 {
-                    let p = i * 4;
-                    ov_buf.data[p] = 164;
-                    ov_buf.data[p + 1] = 30;
-                    ov_buf.data[p + 2] = 62;
-                    ov_buf.data[p + 3] = 128;
-                }
-            }
-            if let Some(esurf) = buffer_to_cairo_surface(&ov_buf) {
-                let _ = cr.save();
-                cr.translate(ox, oy);
-                cr.scale(st.zoom, st.zoom);
-                let _ = cr.set_source_surface(&esurf, 0.0, 0.0);
-                let _ = cr.paint();
-                let _ = cr.restore();
-            }
-        }
+    // 4.5 Cached AI Magic Eraser painted burgundy mask overlay (zero per-frame full-buffer alloc!)
+    if let Some(esurf) = st.ensure_magic_surface() {
+        let _ = cr.save();
+        cr.translate(ox, oy);
+        cr.scale(zoom_f, zoom_f);
+        let _ = cr.set_source_surface(esurf, 0.0, 0.0);
+        let _ = cr.paint();
+        let _ = cr.restore();
     }
 
     // 5. Optional Gridlines
@@ -1316,20 +1296,34 @@ fn draw_viewport(cr: &Context, st: &mut AppState, vw: f64, vh: f64) {
 }
 
 fn draw_checkerboard(cr: &Context, x: f64, y: f64, w: f64, h: f64, cell: f64) {
-    cr.set_source_rgb(0.92, 0.92, 0.94);
-    cr.rectangle(x, y, w, h);
-    let _ = cr.fill();
-    cr.set_source_rgb(0.82, 0.82, 0.85);
-    let cols = (w / cell).ceil() as i32;
-    let rows = (h / cell).ceil() as i32;
-    for r in 0..rows {
-        for c in 0..cols {
-            if (r + c) % 2 == 1 {
-                cr.rectangle(x + c as f64 * cell, y + r as f64 * cell, cell, cell);
-            }
-        }
+    thread_local! {
+        static CHECKER_TILE: Option<ImageSurface> = {
+            let s = 20i32;
+            let surf = ImageSurface::create(Format::Rgb24, s, s).ok()?;
+            let c = Context::new(&surf).ok()?;
+            c.set_source_rgb(0.92, 0.92, 0.94);
+            c.rectangle(0.0, 0.0, s as f64, s as f64);
+            let _ = c.fill();
+            c.set_source_rgb(0.82, 0.82, 0.85);
+            c.rectangle(10.0, 0.0, 10.0, 10.0);
+            c.rectangle(0.0, 10.0, 10.0, 10.0);
+            let _ = c.fill();
+            Some(surf)
+        };
     }
-    let _ = cr.fill();
+    let _ = cell;
+    CHECKER_TILE.with(|tile_opt| {
+        if let Some(ref tile) = tile_opt {
+            let pat = SurfacePattern::create(tile);
+            pat.set_extend(Extend::Repeat);
+            let mut m = cairo::Matrix::identity();
+            m.translate(-x, -y);
+            pat.set_matrix(m);
+            let _ = cr.set_source(&pat);
+            cr.rectangle(x, y, w, h);
+            let _ = cr.fill();
+        }
+    });
 }
 
 fn draw_marching_box(cr: &Context, x: f64, y: f64, w: f64, h: f64) {
