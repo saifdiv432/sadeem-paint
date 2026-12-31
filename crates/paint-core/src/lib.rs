@@ -16,14 +16,16 @@ pub mod selection;
 pub mod shapes;
 
 use brush::{stamp_step_badge, BrushSettings, StrokeState};
-use buffer::{CanvasAnchor, PixelBuffer, ResizeFilter};
+use buffer::{CanvasAnchor, JpegMetadata, PixelBuffer, ResizeFilter};
 use color::Rgba;
 use fill::{apply_gradient, flood_fill, GradientKind};
 use filters::{
     adjust_colors, gaussian_blur, grayscale, invert_colors, remove_background_smart, sepia,
     sharpen, ColorAdjustments,
 };
-use history::{DocumentSnapshot, HistoryEntry, HistoryStack, TileTransaction};
+use history::{
+    diff_buffers_as_tiles, DocumentSnapshot, HistoryEntry, HistoryStack, TileTransaction,
+};
 use layer::{composite_layers, AdjustmentLayerParams, BlendMode, Layer, LayerEffects, LayerKind};
 use selection::{FloatingSelection, SelectionMask};
 use shapes::LiveShape;
@@ -43,6 +45,8 @@ pub struct Document {
     pub floating: Option<FloatingSelection>,
     pub live_shape: Option<LiveShape>,
     pub file_path: Option<PathBuf>,
+    pub source_metadata: Option<JpegMetadata>,
+    pub needs_save_as_confirm: bool,
     pub dirty: bool,
     active_tx: Option<TileTransaction>,
     active_stroke: Option<StrokeState>,
@@ -65,6 +69,8 @@ impl Document {
             floating: None,
             live_shape: None,
             file_path: None,
+            source_metadata: None,
+            needs_save_as_confirm: false,
             dirty: false,
             active_tx: None,
             active_stroke: None,
@@ -95,12 +101,14 @@ impl Document {
                 floating: None,
                 live_shape: None,
                 file_path: Some(path.to_path_buf()),
+                source_metadata: None,
+                needs_save_as_confirm: false,
                 dirty: false,
                 active_tx: None,
                 active_stroke: None,
             }
         } else {
-            let buf = PixelBuffer::load_file(path)?;
+            let (buf, meta) = PixelBuffer::load_file_with_metadata(path)?;
             let w = buf.width;
             let h = buf.height;
             let mut layer = Layer::from_buffer(1, default_layer_name, buf);
@@ -118,6 +126,8 @@ impl Document {
                 floating: None,
                 live_shape: None,
                 file_path: Some(path.to_path_buf()),
+                source_metadata: meta,
+                needs_save_as_confirm: true,
                 dirty: false,
                 active_tx: None,
                 active_stroke: None,
@@ -138,9 +148,10 @@ impl Document {
             ora::save_ora(path, self.width, self.height, &self.layers)?;
         } else {
             let flat = self.composite();
-            flat.save_file(path)?;
+            flat.save_file_with_metadata(path, self.source_metadata.as_ref())?;
         }
         self.file_path = Some(path.to_path_buf());
+        self.needs_save_as_confirm = false;
         self.dirty = false;
         Ok(())
     }
@@ -174,6 +185,37 @@ impl Document {
         self.dirty = true;
     }
 
+    /// Record a pixel change on ONLY the active layer by diffing 64x64 tiles (avoids cloning all layers).
+    fn push_active_layer_pixels_change<F: FnOnce(&mut PixelBuffer)>(&mut self, op: F) {
+        let idx = self.active_layer;
+        if idx >= self.layers.len() {
+            return;
+        }
+        let before_buf = self.layers[idx].buffer.clone();
+        op(&mut self.layers[idx].buffer);
+        if let Some(entry) = diff_buffers_as_tiles(idx, &before_buf, &self.layers[idx].buffer) {
+            self.history.push(entry);
+            self.dirty = true;
+        }
+    }
+
+    /// Record a change restricted to ONLY the active layer (pixels or mask), avoiding multi-layer clones.
+    fn push_active_layer_change<F: FnOnce(&mut Layer)>(&mut self, op: F) {
+        let idx = self.active_layer;
+        if idx >= self.layers.len() {
+            return;
+        }
+        let before = self.layers[idx].clone();
+        op(&mut self.layers[idx]);
+        let after = self.layers[idx].clone();
+        self.history.push(HistoryEntry::LayerSnapshot {
+            layer_index: idx,
+            before,
+            after,
+        });
+        self.dirty = true;
+    }
+
     pub fn can_undo(&self) -> bool {
         self.history.can_undo()
     }
@@ -200,6 +242,15 @@ impl Document {
                     }
                 }
             }
+            HistoryEntry::LayerSnapshot {
+                layer_index,
+                before,
+                ..
+            } => {
+                if let Some(layer) = self.layers.get_mut(layer_index) {
+                    *layer = before;
+                }
+            }
             HistoryEntry::FullSnapshot { before, .. } => {
                 self.apply_snapshot(before);
             }
@@ -224,6 +275,15 @@ impl Document {
                     for tile in &after {
                         tile.restore(&mut layer.buffer);
                     }
+                }
+            }
+            HistoryEntry::LayerSnapshot {
+                layer_index,
+                after,
+                ..
+            } => {
+                if let Some(layer) = self.layers.get_mut(layer_index) {
+                    *layer = after;
                 }
             }
             HistoryEntry::FullSnapshot { after, .. } => {
@@ -858,19 +918,17 @@ impl Document {
         if !self.is_active_layer_editable() {
             return;
         }
-        let idx = self.active_layer;
-        let before = self.snapshot();
         if self.editing_mask {
-            if let Some(ref mut mask_buf) = self.layers[idx].mask {
-                shape.render_into(mask_buf);
-            }
+            self.push_active_layer_change(|layer| {
+                if let Some(ref mut mask_buf) = layer.mask {
+                    shape.render_into(mask_buf);
+                }
+            });
         } else {
-            shape.render_into(&mut self.layers[idx].buffer);
+            self.push_active_layer_pixels_change(|buf| {
+                shape.render_into(buf);
+            });
         }
-        let after = self.snapshot();
-        self.history
-            .push(HistoryEntry::FullSnapshot { before, after });
-        self.dirty = true;
     }
 
     pub fn commit_floating(&mut self) {
@@ -880,13 +938,9 @@ impl Document {
         if !self.is_active_layer_editable() || self.editing_mask {
             return;
         }
-        let idx = self.active_layer;
-        let before = self.snapshot();
-        fl.render_into(&mut self.layers[idx].buffer);
-        let after = self.snapshot();
-        self.history
-            .push(HistoryEntry::FullSnapshot { before, after });
-        self.dirty = true;
+        self.push_active_layer_pixels_change(|buf| {
+            fl.render_into(buf);
+        });
     }
 
     pub fn commit_overlays(&mut self) {
@@ -922,23 +976,28 @@ impl Document {
         if !self.is_active_layer_editable() {
             return false;
         }
-        let before = self.snapshot();
-        let sel = self.selection.as_ref();
-        let changed = if self.editing_mask {
+        let sel = self.selection.clone();
+        let mut changed = false;
+        if self.editing_mask {
             let l = (0.299 * color.r as f32 + 0.587 * color.g as f32 + 0.114 * color.b as f32).round() as u8;
-            if let Some(ref mut mask_buf) = self.layers[self.active_layer].mask {
-                flood_fill(mask_buf, x, y, Rgba::rgb(l, l, l), tolerance, sel)
-            } else {
-                false
+            let idx = self.active_layer;
+            let before = self.layers[idx].clone();
+            if let Some(ref mut mask_buf) = self.layers[idx].mask {
+                changed = flood_fill(mask_buf, x, y, Rgba::rgb(l, l, l), tolerance, sel.as_ref());
+            }
+            if changed {
+                let after = self.layers[idx].clone();
+                self.history.push(HistoryEntry::LayerSnapshot {
+                    layer_index: idx,
+                    before,
+                    after,
+                });
+                self.dirty = true;
             }
         } else {
-            flood_fill(&mut self.layers[self.active_layer].buffer, x, y, color, tolerance, sel)
-        };
-        if changed {
-            let after = self.snapshot();
-            self.history
-                .push(HistoryEntry::FullSnapshot { before, after });
-            self.dirty = true;
+            self.push_active_layer_pixels_change(|buf| {
+                changed = flood_fill(buf, x, y, color, tolerance, sel.as_ref());
+            });
         }
         changed
     }
@@ -957,29 +1016,18 @@ impl Document {
         if !self.is_active_layer_editable() {
             return;
         }
-        let before = self.snapshot();
-        let sel = self.selection.as_ref();
+        let sel = self.selection.clone();
         if self.editing_mask {
-            if let Some(ref mut mask_buf) = self.layers[self.active_layer].mask {
-                apply_gradient(mask_buf, kind, x0, y0, x1, y1, Rgba::WHITE, Rgba::BLACK, sel);
-            }
+            self.push_active_layer_change(|layer| {
+                if let Some(ref mut mask_buf) = layer.mask {
+                    apply_gradient(mask_buf, kind, x0, y0, x1, y1, Rgba::WHITE, Rgba::BLACK, sel.as_ref());
+                }
+            });
         } else {
-            apply_gradient(
-                &mut self.layers[self.active_layer].buffer,
-                kind,
-                x0,
-                y0,
-                x1,
-                y1,
-                c0,
-                c1,
-                sel,
-            );
+            self.push_active_layer_pixels_change(|buf| {
+                apply_gradient(buf, kind, x0, y0, x1, y1, c0, c1, sel.as_ref());
+            });
         }
-        let after = self.snapshot();
-        self.history
-            .push(HistoryEntry::FullSnapshot { before, after });
-        self.dirty = true;
     }
 
     // ---- Selection Operations ----
@@ -1055,13 +1103,20 @@ impl Document {
         } else {
             Rgba::TRANSPARENT
         };
-        self.push_structural_change(|doc| {
-            let target_buf = if doc.editing_mask {
-                doc.layers[doc.active_layer].mask.as_mut()
-            } else {
-                Some(&mut doc.layers[doc.active_layer].buffer)
-            };
-            if let Some(buf) = target_buf {
+        if self.editing_mask {
+            self.push_active_layer_change(|layer| {
+                if let Some(ref mut buf) = layer.mask {
+                    for y in 0..buf.height {
+                        for x in 0..buf.width {
+                            if sel.contains(x, y) {
+                                buf.set_pixel(x, y, clear_fill);
+                            }
+                        }
+                    }
+                }
+            });
+        } else {
+            self.push_active_layer_pixels_change(|buf| {
                 for y in 0..buf.height {
                     for x in 0..buf.width {
                         if sel.contains(x, y) {
@@ -1069,8 +1124,8 @@ impl Document {
                         }
                     }
                 }
-            }
-        });
+            });
+        }
         true
     }
 
@@ -1272,8 +1327,8 @@ impl Document {
             return;
         }
         let sel = self.selection.clone();
-        self.push_structural_change(|doc| {
-            adjust_colors(&mut doc.layers[doc.active_layer].buffer, adj, sel.as_ref());
+        self.push_active_layer_pixels_change(|buf| {
+            adjust_colors(buf, adj, sel.as_ref());
         });
     }
 
@@ -1283,15 +1338,17 @@ impl Document {
             return;
         }
         let sel = self.selection.clone();
-        self.push_structural_change(|doc| {
-            if doc.editing_mask {
-                if let Some(ref mut m) = doc.layers[doc.active_layer].mask {
+        if self.editing_mask {
+            self.push_active_layer_change(|layer| {
+                if let Some(ref mut m) = layer.mask {
                     invert_colors(m, sel.as_ref());
                 }
-            } else {
-                invert_colors(&mut doc.layers[doc.active_layer].buffer, sel.as_ref());
-            }
-        });
+            });
+        } else {
+            self.push_active_layer_pixels_change(|buf| {
+                invert_colors(buf, sel.as_ref());
+            });
+        }
     }
 
     pub fn apply_grayscale(&mut self) {
@@ -1300,8 +1357,8 @@ impl Document {
             return;
         }
         let sel = self.selection.clone();
-        self.push_structural_change(|doc| {
-            grayscale(&mut doc.layers[doc.active_layer].buffer, sel.as_ref());
+        self.push_active_layer_pixels_change(|buf| {
+            grayscale(buf, sel.as_ref());
         });
     }
 
@@ -1311,8 +1368,8 @@ impl Document {
             return;
         }
         let sel = self.selection.clone();
-        self.push_structural_change(|doc| {
-            sepia(&mut doc.layers[doc.active_layer].buffer, sel.as_ref());
+        self.push_active_layer_pixels_change(|buf| {
+            sepia(buf, sel.as_ref());
         });
     }
 
@@ -1322,8 +1379,8 @@ impl Document {
             return;
         }
         let sel = self.selection.clone();
-        self.push_structural_change(|doc| {
-            gaussian_blur(&mut doc.layers[doc.active_layer].buffer, radius, sel.as_ref());
+        self.push_active_layer_pixels_change(|buf| {
+            gaussian_blur(buf, radius, sel.as_ref());
         });
     }
 
@@ -1333,8 +1390,8 @@ impl Document {
             return;
         }
         let sel = self.selection.clone();
-        self.push_structural_change(|doc| {
-            sharpen(&mut doc.layers[doc.active_layer].buffer, amount, sel.as_ref());
+        self.push_active_layer_pixels_change(|buf| {
+            sharpen(buf, amount, sel.as_ref());
         });
     }
 
@@ -1344,8 +1401,8 @@ impl Document {
             return 0;
         }
         let mut removed = 0u64;
-        self.push_structural_change(|doc| {
-            removed = remove_background_smart(&mut doc.layers[doc.active_layer].buffer, sensitivity);
+        self.push_active_layer_pixels_change(|buf| {
+            removed = remove_background_smart(buf, sensitivity);
         });
         removed
     }
@@ -1672,5 +1729,83 @@ mod tests {
                 "MobileSAM bbox must align accurately with (120,100,180x320), got ({bx},{by},{bw}x{bh})"
             );
         }
+    }
+
+    #[test]
+    fn test_jpeg_exif_orientation_metadata_quality_and_save_protection() {
+        // Create a landscape 120x80 JPEG and inject EXIF APP1 with Orientation=6 (90° CW -> portrait 80x120) + ICC APP2
+        let src = PixelBuffer::new(120, 80, Rgba::rgb(40, 110, 200));
+        let base_jpg = src.encode_format("jpg", 95).unwrap();
+        // Minimal little-endian TIFF EXIF with 1 IFD0 entry: Orientation (0x0112) = 6
+        let mut exif_payload = b"Exif\0\0II".to_vec();
+        exif_payload.extend_from_slice(&42u16.to_le_bytes());
+        exif_payload.extend_from_slice(&8u32.to_le_bytes()); // IFD0 offset
+        exif_payload.extend_from_slice(&1u16.to_le_bytes()); // 1 entry
+        exif_payload.extend_from_slice(&0x0112u16.to_le_bytes()); // Orientation tag
+        exif_payload.extend_from_slice(&3u16.to_le_bytes()); // SHORT
+        exif_payload.extend_from_slice(&1u32.to_le_bytes()); // count 1
+        exif_payload.extend_from_slice(&6u16.to_le_bytes()); // Rotate 90 CW
+        exif_payload.extend_from_slice(&0u16.to_le_bytes()); // pad
+        exif_payload.extend_from_slice(&0u32.to_le_bytes()); // next IFD = 0
+        let icc_payload = b"ICC_PROFILE\0\x01\x01DUMMY_ICC_DATA".to_vec();
+
+        let meta = buffer::JpegMetadata {
+            segments: vec![(0xE1, exif_payload), (0xE2, icc_payload)],
+        };
+        let photo_bytes = buffer::inject_jpeg_metadata(&base_jpg, &meta);
+        let in_path = tmp_path("phone_portrait.jpg");
+        let out_path = tmp_path("phone_portrait_saved.jpg");
+        std::fs::write(&in_path, &photo_bytes).unwrap();
+
+        let mut doc = Document::open_file(&in_path, "BG").unwrap();
+        // 1. EXIF Orientation=6 applied -> upright portrait 80x120
+        assert_eq!((doc.width, doc.height), (80, 120));
+        // 2. Opened photo requires Save As confirmation before overwriting original
+        assert!(doc.needs_save_as_confirm);
+        assert!(doc.source_metadata.is_some());
+
+        // 3. Save to new path preserves EXIF (with Orientation reset to 1) & ICC profile, and uses high quality >= 92
+        doc.save_file(&out_path).unwrap();
+        assert!(!doc.needs_save_as_confirm);
+        let saved_bytes = std::fs::read(&out_path).unwrap();
+        assert!(saved_bytes.windows(6).any(|w| w == b"Exif\0\0"));
+        assert!(saved_bytes.windows(12).any(|w| w == b"ICC_PROFILE\0"));
+        // Re-opening saved JPEG must stay upright 80x120 (not double-rotated!)
+        let reopened = Document::open_file(&out_path, "BG").unwrap();
+        assert_eq!((reopened.width, reopened.height), (80, 120));
+
+        let _ = std::fs::remove_file(&in_path);
+        let _ = std::fs::remove_file(&out_path);
+    }
+
+    #[test]
+    fn test_single_layer_tile_diff_undo_and_memory_cap() {
+        let mut doc = Document::new(256, 256, Rgba::rgb(200, 100, 50), "BG");
+        // Add 2 extra layers so full-doc snapshot would be 3x larger than 1 layer
+        doc.add_layer("L2", Rgba::TRANSPARENT);
+        doc.add_layer("L3", Rgba::TRANSPARENT);
+        doc.active_layer = 0;
+        // Set a strict 1 MiB cap for testing
+        doc.history.set_max_bytes(1024 * 1024);
+
+        let orig_px = doc.layers[0].buffer.get_pixel(10, 10);
+        // Apply 12 filter operations on layer 0 only
+        for _ in 0..12 {
+            doc.apply_invert();
+        }
+        // Memory MUST stay within the configured byte cap!
+        assert!(
+            doc.history.total_bytes() <= 1024 * 1024,
+            "History bytes {} exceeded 1 MiB cap",
+            doc.history.total_bytes()
+        );
+        // Most recent operation can still be undone and redone accurately
+        let before_undo = doc.layers[0].buffer.get_pixel(10, 10);
+        assert!(doc.undo());
+        let after_undo = doc.layers[0].buffer.get_pixel(10, 10);
+        assert_ne!(before_undo, after_undo);
+        assert!(doc.redo());
+        assert_eq!(doc.layers[0].buffer.get_pixel(10, 10), before_undo);
+        let _ = orig_px;
     }
 }

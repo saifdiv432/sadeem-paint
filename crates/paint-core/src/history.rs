@@ -5,6 +5,8 @@ use crate::layer::Layer;
 use std::collections::HashMap;
 
 pub const TILE_SIZE: u32 = 64;
+/// Default memory cap for undo/redo history (256 MiB) so multi-layer high-MP editing never OOMs.
+pub const DEFAULT_MAX_HISTORY_BYTES: usize = 256 * 1024 * 1024;
 
 #[derive(Debug, Clone)]
 pub struct TileData {
@@ -120,6 +122,46 @@ impl TileTransaction {
     }
 }
 
+/// Build a compact tile-diff entry comparing two same-sized buffers, storing ONLY changed 64x64 tiles.
+pub fn diff_buffers_as_tiles(
+    layer_index: usize,
+    before_buf: &PixelBuffer,
+    after_buf: &PixelBuffer,
+) -> Option<HistoryEntry> {
+    if before_buf.width != after_buf.width || before_buf.height != after_buf.height {
+        return None;
+    }
+    let tiles_x = (before_buf.width + TILE_SIZE - 1) / TILE_SIZE;
+    let tiles_y = (before_buf.height + TILE_SIZE - 1) / TILE_SIZE;
+    let mut before = Vec::new();
+    let mut after = Vec::new();
+    for ty in 0..tiles_y {
+        for tx in 0..tiles_x {
+            let bt = TileData::capture(before_buf, tx, ty);
+            let at = TileData::capture(after_buf, tx, ty);
+            if bt.pixels != at.pixels {
+                before.push(bt);
+                after.push(at);
+            }
+        }
+    }
+    if before.is_empty() {
+        return None;
+    }
+    Some(HistoryEntry::TileDiff {
+        layer_index,
+        before,
+        after,
+    })
+}
+
+fn layer_byte_size(layer: &Layer) -> usize {
+    layer.buffer.data.len()
+        + layer.mask.as_ref().map(|m| m.data.len()).unwrap_or(0)
+        + layer.name.len()
+        + 128
+}
+
 #[derive(Debug, Clone)]
 pub struct DocumentSnapshot {
     pub width: u32,
@@ -135,10 +177,33 @@ pub enum HistoryEntry {
         before: Vec<TileData>,
         after: Vec<TileData>,
     },
+    LayerSnapshot {
+        layer_index: usize,
+        before: Layer,
+        after: Layer,
+    },
     FullSnapshot {
         before: DocumentSnapshot,
         after: DocumentSnapshot,
     },
+}
+
+impl HistoryEntry {
+    pub fn byte_size(&self) -> usize {
+        match self {
+            HistoryEntry::TileDiff { before, after, .. } => {
+                before.iter().map(|t| t.pixels.len() + 32).sum::<usize>()
+                    + after.iter().map(|t| t.pixels.len() + 32).sum::<usize>()
+            }
+            HistoryEntry::LayerSnapshot { before, after, .. } => {
+                layer_byte_size(before) + layer_byte_size(after)
+            }
+            HistoryEntry::FullSnapshot { before, after } => {
+                before.layers.iter().map(layer_byte_size).sum::<usize>()
+                    + after.layers.iter().map(layer_byte_size).sum::<usize>()
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -146,23 +211,46 @@ pub struct HistoryStack {
     undo: Vec<HistoryEntry>,
     redo: Vec<HistoryEntry>,
     max_entries: usize,
+    max_bytes: usize,
 }
 
 impl HistoryStack {
     pub fn new(max_entries: usize) -> Self {
+        Self::with_limits(max_entries, DEFAULT_MAX_HISTORY_BYTES)
+    }
+
+    pub fn with_limits(max_entries: usize, max_bytes: usize) -> Self {
         Self {
             undo: Vec::new(),
             redo: Vec::new(),
             max_entries: max_entries.max(8),
+            max_bytes: max_bytes.max(1024 * 1024),
+        }
+    }
+
+    pub fn total_bytes(&self) -> usize {
+        self.undo.iter().map(HistoryEntry::byte_size).sum::<usize>()
+            + self.redo.iter().map(HistoryEntry::byte_size).sum::<usize>()
+    }
+
+    pub fn set_max_bytes(&mut self, max_bytes: usize) {
+        self.max_bytes = max_bytes.max(64 * 1024);
+        self.enforce_limits();
+    }
+
+    fn enforce_limits(&mut self) {
+        while self.undo.len() > self.max_entries {
+            self.undo.remove(0);
+        }
+        while self.undo.len() > 1 && self.total_bytes() > self.max_bytes {
+            self.undo.remove(0);
         }
     }
 
     pub fn push(&mut self, entry: HistoryEntry) {
         self.redo.clear();
         self.undo.push(entry);
-        if self.undo.len() > self.max_entries {
-            self.undo.remove(0);
-        }
+        self.enforce_limits();
     }
 
     pub fn can_undo(&self) -> bool {

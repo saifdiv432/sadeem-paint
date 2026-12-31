@@ -1,9 +1,139 @@
 //! Straight RGBA8 pixel buffer with fast transforms and image I/O.
 
 use crate::color::{blend_over, Rgba};
-use image::{DynamicImage, ImageFormat, RgbaImage};
+use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, RgbaImage};
 use std::io::Cursor;
 use std::path::Path;
+
+/// Preserved JPEG metadata segments (EXIF APP1 with Orientation reset to 1, and ICC_PROFILE APP2).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct JpegMetadata {
+    /// List of `(marker_second_byte, payload_bytes)` (e.g. `0xE1` APP1, `0xE2` APP2).
+    pub segments: Vec<(u8, Vec<u8>)>,
+}
+
+/// Patch TIFF Orientation tag (0x0112) inside an EXIF APP1 payload (`Exif\0\0...`) to `1` (upright),
+/// because pixel data has already been physically transposed upon load.
+fn reset_exif_orientation_to_1(payload: &mut [u8]) {
+    if payload.len() < 14 || &payload[0..6] != b"Exif\0\0" {
+        return;
+    }
+    let tiff = &mut payload[6..];
+    if tiff.len() < 8 {
+        return;
+    }
+    let le = match &tiff[0..2] {
+        b"II" => true,
+        b"MM" => false,
+        _ => return,
+    };
+    let read_u16 = |b: &[u8], off: usize| -> Option<u16> {
+        let s = b.get(off..off + 2)?;
+        Some(if le {
+            u16::from_le_bytes([s[0], s[1]])
+        } else {
+            u16::from_be_bytes([s[0], s[1]])
+        })
+    };
+    let read_u32 = |b: &[u8], off: usize| -> Option<u32> {
+        let s = b.get(off..off + 4)?;
+        Some(if le {
+            u32::from_le_bytes([s[0], s[1], s[2], s[3]])
+        } else {
+            u32::from_be_bytes([s[0], s[1], s[2], s[3]])
+        })
+    };
+    if read_u16(tiff, 2) != Some(42) {
+        return;
+    }
+    let Some(ifd0_off) = read_u32(tiff, 4).map(|v| v as usize) else {
+        return;
+    };
+    let Some(count) = read_u16(tiff, ifd0_off).map(|v| v as usize) else {
+        return;
+    };
+    for i in 0..count {
+        let entry_off = ifd0_off + 2 + i * 12;
+        if entry_off + 12 > tiff.len() {
+            break;
+        }
+        if read_u16(tiff, entry_off) == Some(0x0112) {
+            if read_u16(tiff, entry_off + 2) == Some(3) {
+                let one = if le { 1u16.to_le_bytes() } else { 1u16.to_be_bytes() };
+                tiff[entry_off + 8] = one[0];
+                tiff[entry_off + 9] = one[1];
+            }
+            break;
+        }
+    }
+}
+
+/// Extract EXIF (`APP1`) and ICC profile (`APP2`) segments from a raw JPEG byte slice.
+pub fn extract_jpeg_metadata(bytes: &[u8]) -> Option<JpegMetadata> {
+    if bytes.len() < 4 || bytes[0] != 0xFF || bytes[1] != 0xD8 {
+        return None;
+    }
+    let mut segments = Vec::new();
+    let mut i = 2usize;
+    while i + 3 < bytes.len() {
+        while i < bytes.len() && bytes[i] == 0xFF {
+            i += 1;
+        }
+        if i >= bytes.len() {
+            break;
+        }
+        let marker = bytes[i];
+        i += 1;
+        if marker == 0xDA || marker == 0xD9 {
+            break;
+        }
+        if (0xD0..=0xD7).contains(&marker) || marker == 0x01 {
+            continue;
+        }
+        if i + 2 > bytes.len() {
+            break;
+        }
+        let seg_len = u16::from_be_bytes([bytes[i], bytes[i + 1]]) as usize;
+        if seg_len < 2 || i + seg_len > bytes.len() {
+            break;
+        }
+        let payload = &bytes[i + 2..i + seg_len];
+        if marker == 0xE1 && payload.starts_with(b"Exif\0\0") {
+            let mut copy = payload.to_vec();
+            reset_exif_orientation_to_1(&mut copy);
+            segments.push((0xE1, copy));
+        } else if marker == 0xE2 && payload.starts_with(b"ICC_PROFILE\0") {
+            segments.push((0xE2, payload.to_vec()));
+        }
+        i += seg_len;
+    }
+    if segments.is_empty() {
+        None
+    } else {
+        Some(JpegMetadata { segments })
+    }
+}
+
+/// Inject preserved EXIF (`APP1`) and ICC (`APP2`) segments right after the JPEG SOI marker (`FF D8`).
+pub fn inject_jpeg_metadata(jpeg: &[u8], meta: &JpegMetadata) -> Vec<u8> {
+    if meta.segments.is_empty() || jpeg.len() < 4 || jpeg[0] != 0xFF || jpeg[1] != 0xD8 {
+        return jpeg.to_vec();
+    }
+    let extra: usize = meta.segments.iter().map(|(_, p)| p.len() + 4).sum();
+    let mut out = Vec::with_capacity(jpeg.len() + extra);
+    out.extend_from_slice(&jpeg[0..2]);
+    for (marker, payload) in &meta.segments {
+        if payload.len() + 2 <= u16::MAX as usize {
+            out.push(0xFF);
+            out.push(*marker);
+            let len_bytes = ((payload.len() + 2) as u16).to_be_bytes();
+            out.extend_from_slice(&len_bytes);
+            out.extend_from_slice(payload);
+        }
+    }
+    out.extend_from_slice(&jpeg[2..]);
+    out
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PixelBuffer {
@@ -470,16 +600,36 @@ impl PixelBuffer {
         })
     }
 
-    pub fn load_file(path: &Path) -> Result<Self, String> {
-        let img = image::open(path)
-            .map_err(|e| format!("Failed to open {}: {e}", path.display()))?
-            .to_rgba8();
+    pub fn load_file_with_metadata(path: &Path) -> Result<(Self, Option<JpegMetadata>), String> {
+        let raw = std::fs::read(path)
+            .map_err(|e| format!("Failed to read {}: {e}", path.display()))?;
+        let meta = extract_jpeg_metadata(&raw);
+        let reader = ImageReader::new(Cursor::new(&raw))
+            .with_guessed_format()
+            .map_err(|e| format!("Failed to guess format for {}: {e}", path.display()))?;
+        let mut decoder = reader
+            .into_decoder()
+            .map_err(|e| format!("Failed to decode {}: {e}", path.display()))?;
+        let orientation = decoder
+            .orientation()
+            .unwrap_or(image::metadata::Orientation::NoTransforms);
+        let mut dyn_img = DynamicImage::from_decoder(decoder)
+            .map_err(|e| format!("Failed to open {}: {e}", path.display()))?;
+        dyn_img.apply_orientation(orientation);
+        let img = dyn_img.to_rgba8();
         let (w, h) = img.dimensions();
-        Ok(Self {
-            width: w.max(1),
-            height: h.max(1),
-            data: img.into_raw(),
-        })
+        Ok((
+            Self {
+                width: w.max(1),
+                height: h.max(1),
+                data: img.into_raw(),
+            },
+            meta,
+        ))
+    }
+
+    pub fn load_file(path: &Path) -> Result<Self, String> {
+        Self::load_file_with_metadata(path).map(|(buf, _)| buf)
     }
 
     pub fn to_png_bytes(&self) -> Result<Vec<u8>, String> {
@@ -670,6 +820,14 @@ impl PixelBuffer {
     }
 
     pub fn save_file(&self, path: &Path) -> Result<(), String> {
+        self.save_file_with_metadata(path, None)
+    }
+
+    pub fn save_file_with_metadata(
+        &self,
+        path: &Path,
+        meta: Option<&JpegMetadata>,
+    ) -> Result<(), String> {
         let ext = path
             .extension()
             .and_then(|e| e.to_str())
@@ -680,15 +838,12 @@ impl PixelBuffer {
         let dyn_img = DynamicImage::ImageRgba8(img);
         match ext.as_str() {
             "jpg" | "jpeg" => {
-                // Flatten transparency onto white for JPEG
-                let mut flat = Self::new(self.width, self.height, Rgba::WHITE);
-                flat.blit_over(self, 0, 0, 1.0);
-                let flat_rgba = RgbaImage::from_raw(flat.width, flat.height, flat.data)
-                    .ok_or_else(|| "Invalid flat buffer".to_string())?;
-                DynamicImage::ImageRgba8(flat_rgba)
-                    .to_rgb8()
-                    .save_with_format(path, ImageFormat::Jpeg)
-                    .map_err(|e| format!("JPEG save failed: {e}"))
+                // High-quality JPEG (94 >= 92) with preserved EXIF (Orientation=1) and ICC profile
+                let mut bytes = self.encode_format("jpg", 94)?;
+                if let Some(m) = meta {
+                    bytes = inject_jpeg_metadata(&bytes, m);
+                }
+                std::fs::write(path, bytes).map_err(|e| format!("JPEG save failed: {e}"))
             }
             "bmp" => {
                 let mut flat = Self::new(self.width, self.height, Rgba::WHITE);

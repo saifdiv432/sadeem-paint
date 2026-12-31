@@ -2575,8 +2575,16 @@ pub fn build_main_window(
             let Some((st_rc, cv, _)) = get_t() else {
                 return;
             };
-            let existing = st_rc.borrow().doc.file_path.clone();
+            let (existing, needs_confirm) = {
+                let st = st_rc.borrow();
+                (st.doc.file_path.clone(), st.doc.needs_save_as_confirm)
+            };
             if let Some(path) = existing {
+                if needs_confirm {
+                    // Protect original photo: first Save prompts Save As instead of silently overwriting
+                    save_as();
+                    return;
+                }
                 let mut st = st_rc.borrow_mut();
                 st.commit_active_text(tr(StrKey::TextLayerPrefix));
                 match st.doc.save_file(&path) {
