@@ -1,7 +1,7 @@
 %global debug_package %{nil}
 
 Name:           sadeem-paint
-Version:        %{?pkg_version}%{!?pkg_version:1.3.2}
+Version:        %{?pkg_version}%{!?pkg_version:1.3.3}
 Release:        1
 Summary:        Sadeem Image Editor — Native Rust + GTK4/Libadwaita Photo Editing, Drawing & Offline AI Studio
 License:        GPL-3.0-or-later
