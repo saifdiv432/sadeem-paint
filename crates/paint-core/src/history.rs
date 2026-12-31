@@ -1,7 +1,7 @@
 //! Memory-efficient Tile-based (64x64) + Structural Undo/Redo history stack.
 
 use crate::buffer::PixelBuffer;
-use crate::layer::Layer;
+use crate::layer::{BlendMode, Layer};
 use std::collections::HashMap;
 
 pub const TILE_SIZE: u32 = 64;
@@ -170,12 +170,46 @@ pub struct DocumentSnapshot {
     pub active_layer: usize,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct LayerMetaState {
+    pub name: String,
+    pub visible: bool,
+    pub opacity: f32,
+    pub blend_mode: BlendMode,
+    pub locked: bool,
+}
+
+impl LayerMetaState {
+    pub fn from_layer(l: &Layer) -> Self {
+        Self {
+            name: l.name.clone(),
+            visible: l.visible,
+            opacity: l.opacity,
+            blend_mode: l.blend_mode,
+            locked: l.locked,
+        }
+    }
+
+    pub fn apply_to(&self, l: &mut Layer) {
+        l.name = self.name.clone();
+        l.visible = self.visible;
+        l.opacity = self.opacity;
+        l.blend_mode = self.blend_mode;
+        l.locked = self.locked;
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum HistoryEntry {
     TileDiff {
         layer_index: usize,
         before: Vec<TileData>,
         after: Vec<TileData>,
+    },
+    LayerMeta {
+        layer_index: usize,
+        before: LayerMetaState,
+        after: LayerMetaState,
     },
     LayerSnapshot {
         layer_index: usize,
@@ -194,6 +228,9 @@ impl HistoryEntry {
             HistoryEntry::TileDiff { before, after, .. } => {
                 before.iter().map(|t| t.pixels.len() + 32).sum::<usize>()
                     + after.iter().map(|t| t.pixels.len() + 32).sum::<usize>()
+            }
+            HistoryEntry::LayerMeta { before, after, .. } => {
+                before.name.len() + after.name.len() + 64
             }
             HistoryEntry::LayerSnapshot { before, after, .. } => {
                 layer_byte_size(before) + layer_byte_size(after)

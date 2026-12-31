@@ -7,23 +7,19 @@ use gtk4::gdk::Display;
 use gtk4::{CssProvider, STYLE_PROVIDER_PRIORITY_APPLICATION};
 
 pub const SADEEM_PAINT_CSS: &str = r#"
-@define-color accent_bg_color #7a1c33;
-@define-color accent_fg_color #ffffff;
-@define-color accent_color #9c2944;
-
 .sadeem-primary-btn {
-    background-color: #7a1c33;
-    color: #ffffff;
-    border-radius: 8px;
+    background-color: @accent_bg_color;
+    color: @accent_fg_color;
+    border-radius: 10px;
     font-weight: 600;
     padding: 3px 13px;
     min-height: 30px;
 }
 .sadeem-primary-btn:hover {
-    background-color: #8f223d;
+    background-color: shade(@accent_bg_color, 1.10);
 }
 .sadeem-primary-btn:active {
-    background-color: #651629;
+    background-color: shade(@accent_bg_color, 0.90);
 }
 
 .sadeem-pill-btn {
@@ -92,12 +88,14 @@ pub const SADEEM_PAINT_CSS: &str = r#"
 }
 
 .sadeem-bottom-dock {
-    background-color: @headerbar_bg_color;
-    border-top: 1px solid alpha(@borders, 0.75);
-    padding: 5px 12px;
+    background-color: alpha(@window_bg_color, 0.94);
+    border: 1px solid alpha(@window_fg_color, 0.16);
+    border-radius: 14px;
+    padding: 6px 12px;
+    box-shadow: 0 6px 20px alpha(black, 0.30);
 }
 .sadeem-bottom-dock button {
-    border-radius: 8px;
+    border-radius: 10px;
     min-height: 30px;
     padding: 3px 13px;
 }
@@ -125,11 +123,13 @@ pub const SADEEM_PAINT_CSS: &str = r#"
     min-width: 34px;
     min-height: 34px;
     padding: 4px;
-    border-radius: 8px;
+    border-radius: 10px;
+    background: transparent;
 }
 .sadeem-tool-btn:checked {
-    background-color: alpha(@window_fg_color, 0.15);
-    box-shadow: inset 0 0 0 1px alpha(@window_fg_color, 0.25);
+    background-color: alpha(@accent_bg_color, 0.22);
+    color: @accent_color;
+    box-shadow: inset 0 0 0 1px alpha(@accent_bg_color, 0.50);
 }
 
 .sadeem-shape-tile {
@@ -156,8 +156,8 @@ pub const SADEEM_PAINT_CSS: &str = r#"
 }
 
 .sadeem-color-well-active {
-    box-shadow: 0 0 0 2px #7a1c33;
-    border-radius: 8px;
+    box-shadow: 0 0 0 2px @accent_bg_color;
+    border-radius: 10px;
 }
 
 .sadeem-layer-row {
@@ -175,8 +175,8 @@ pub const SADEEM_PAINT_CSS: &str = r#"
     border: 1px solid alpha(@window_fg_color, 0.24);
 }
 .sadeem-thumb-editing {
-    box-shadow: 0 0 0 2px #7a1c33;
-    border-radius: 5px;
+    box-shadow: 0 0 0 2px @accent_bg_color;
+    border-radius: 6px;
 }
 
 .sadeem-status-bar {
@@ -205,6 +205,16 @@ pub const SADEEM_PAINT_CSS: &str = r#"
 
 pub fn load_css() {
     if let Some(display) = Display::default() {
+        let shared = std::path::Path::new("/usr/share/sadeem-ui/sadeem-ui.css");
+        if shared.is_file() {
+            let shared_prov = CssProvider::new();
+            shared_prov.load_from_path(shared);
+            gtk4::style_context_add_provider_for_display(
+                &display,
+                &shared_prov,
+                STYLE_PROVIDER_PRIORITY_APPLICATION - 1,
+            );
+        }
         let provider = CssProvider::new();
         provider.load_from_string(SADEEM_PAINT_CSS);
         gtk4::style_context_add_provider_for_display(

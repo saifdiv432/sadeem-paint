@@ -217,7 +217,7 @@ pub fn build_main_window(
         .default_width(1220)
         .default_height(780)
         .build();
-    window.set_size_request(760, 520);
+    window.set_size_request(560, 480);
 
     let toast_overlay = adw::ToastOverlay::new();
     let root_box = GtkBox::new(Orientation::Vertical, 0);
@@ -431,7 +431,10 @@ pub fn build_main_window(
     let lbl_op = Label::new(Some(tr(StrKey::Opacity)));
     let scale_op = Scale::with_range(Orientation::Horizontal, 5.0, 100.0, 1.0);
     scale_op.set_value(100.0);
-    scale_op.set_size_request(82, -1);
+    scale_op.set_draw_value(true);
+    scale_op.set_digits(0);
+    scale_op.set_value_pos(gtk4::PositionType::Right);
+    scale_op.set_size_request(110, -1);
 
     let lbl_tol = Label::new(Some(tr(StrKey::Tolerance)));
     let spin_tol = SpinButton::with_range(0.0, 180.0, 2.0);
@@ -574,7 +577,9 @@ pub fn build_main_window(
     // ---- Non-Overlapping Bottom Contextual Action Dock (mounted cleanly above Status Bar — NEVER covers image!) ----
     let sel_banner = GtkBox::new(Orientation::Horizontal, 8);
     sel_banner.add_css_class("sadeem-bottom-dock");
-    sel_banner.set_halign(Align::Fill);
+    sel_banner.set_halign(Align::Center);
+    sel_banner.set_valign(Align::End);
+    sel_banner.set_margin_bottom(14);
     sel_banner.set_visible(false);
     let dock_spacer_l = GtkBox::new(Orientation::Horizontal, 0);
     dock_spacer_l.set_hexpand(true);
@@ -870,10 +875,18 @@ pub fn build_main_window(
     split_view.set_content(Some(&canvas_overlay));
     split_view.set_sidebar(Some(&layers_panel));
 
-    workspace.append(&tool_rail);
+    let tool_rail_scroll = ScrolledWindow::builder()
+        .hscrollbar_policy(PolicyType::Never)
+        .vscrollbar_policy(PolicyType::Automatic)
+        .vexpand(true)
+        .hexpand(false)
+        .child(&tool_rail)
+        .build();
+    canvas_overlay.add_overlay(&sel_banner);
+
+    workspace.append(&tool_rail_scroll);
     workspace.append(&split_view);
     root_box.append(&workspace);
-    root_box.append(&sel_banner);
 
     // ---- Status Bar ----
     let status_bar = GtkBox::new(Orientation::Horizontal, 12);

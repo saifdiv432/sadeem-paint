@@ -242,6 +242,15 @@ impl Document {
                     }
                 }
             }
+            HistoryEntry::LayerMeta {
+                layer_index,
+                before,
+                ..
+            } => {
+                if let Some(layer) = self.layers.get_mut(layer_index) {
+                    before.apply_to(layer);
+                }
+            }
             HistoryEntry::LayerSnapshot {
                 layer_index,
                 before,
@@ -275,6 +284,15 @@ impl Document {
                     for tile in &after {
                         tile.restore(&mut layer.buffer);
                     }
+                }
+            }
+            HistoryEntry::LayerMeta {
+                layer_index,
+                after,
+                ..
+            } => {
+                if let Some(layer) = self.layers.get_mut(layer_index) {
+                    after.apply_to(layer);
                 }
             }
             HistoryEntry::LayerSnapshot {
@@ -342,11 +360,28 @@ impl Document {
 
     // ---- Layer Management, Masks, Adjustment Layers & Layer FX ----
 
-    pub fn set_layer_locked(&mut self, idx: usize, locked: bool) {
+    fn push_layer_meta_change<F: FnOnce(&mut Layer)>(&mut self, idx: usize, f: F) {
+        let Some(before) = self.layers.get(idx).map(history::LayerMetaState::from_layer) else {
+            return;
+        };
         if let Some(l) = self.layers.get_mut(idx) {
-            l.locked = locked;
+            f(l);
+        }
+        let Some(after) = self.layers.get(idx).map(history::LayerMetaState::from_layer) else {
+            return;
+        };
+        if before != after {
+            self.history.push(HistoryEntry::LayerMeta {
+                layer_index: idx,
+                before,
+                after,
+            });
             self.dirty = true;
         }
+    }
+
+    pub fn set_layer_locked(&mut self, idx: usize, locked: bool) {
+        self.push_layer_meta_change(idx, |l| l.locked = locked);
     }
 
     pub fn add_layer(&mut self, name: impl Into<String>, fill: Rgba) -> usize {
@@ -729,38 +764,26 @@ impl Document {
     }
 
     pub fn set_layer_visibility(&mut self, idx: usize, visible: bool) {
-        if let Some(l) = self.layers.get_mut(idx) {
-            if l.visible != visible {
-                l.visible = visible;
-                self.dirty = true;
-            }
-        }
+        self.push_layer_meta_change(idx, |l| l.visible = visible);
     }
 
     pub fn set_layer_opacity(&mut self, idx: usize, opacity: f32) {
-        if let Some(l) = self.layers.get_mut(idx) {
-            let op = opacity.clamp(0.0, 1.0);
-            if (l.opacity - op).abs() > 0.001 {
-                l.opacity = op;
-                self.dirty = true;
+        let op = opacity.clamp(0.0, 1.0);
+        if let Some(l) = self.layers.get(idx) {
+            if (l.opacity - op).abs() <= 0.001 {
+                return;
             }
         }
+        self.push_layer_meta_change(idx, |l| l.opacity = op);
     }
 
     pub fn set_layer_blend_mode(&mut self, idx: usize, mode: BlendMode) {
-        if let Some(l) = self.layers.get_mut(idx) {
-            if l.blend_mode != mode {
-                l.blend_mode = mode;
-                self.dirty = true;
-            }
-        }
+        self.push_layer_meta_change(idx, |l| l.blend_mode = mode);
     }
 
     pub fn rename_layer(&mut self, idx: usize, name: impl Into<String>) {
-        if let Some(l) = self.layers.get_mut(idx) {
-            l.name = name.into();
-            self.dirty = true;
-        }
+        let new_name = name.into();
+        self.push_layer_meta_change(idx, |l| l.name = new_name);
     }
 
     pub fn merge_layer_down(&mut self, idx: usize) -> bool {
