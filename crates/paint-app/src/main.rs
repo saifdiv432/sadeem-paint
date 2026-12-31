@@ -23,9 +23,22 @@ fn main() {
         .flags(gio::ApplicationFlags::HANDLES_OPEN)
         .build();
 
-    app.connect_startup(|_| {
+    app.connect_startup(|app| {
         icons::register_custom_icon_theme();
         theme::load_css();
+        let quit_act = gio::SimpleAction::new("quit", None);
+        let app_weak = app.downgrade();
+        quit_act.connect_activate(move |_, _| {
+            if let Some(a) = app_weak.upgrade() {
+                if let Some(w) = a.active_window() {
+                    w.close();
+                } else {
+                    a.quit();
+                }
+            }
+        });
+        app.add_action(&quit_act);
+        app.set_accels_for_action("app.quit", &["<Control>q", "<Control>w"]);
     });
 
     app.connect_activate(|app| {
