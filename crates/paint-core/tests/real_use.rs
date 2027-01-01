@@ -15,6 +15,7 @@ fn doc() -> Document {
             d.layers[i].buffer.set_pixel(x, y, Rgba::new(200, 120, 60, 255));
         }
     }
+    d.history.clear();
     d
 }
 

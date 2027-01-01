@@ -231,6 +231,19 @@ pub fn show_adjustment_dialog(
     };
 
     for sc in [&s_exp, &s_br, &s_ct, &s_sa, &s_wm, &s_sh, &s_hi, &s_vg] {
+        let g = gtk4::GestureClick::new();
+        let st_p = state.clone();
+        g.connect_pressed(move |_, _, _, _| {
+            st_p.borrow_mut().doc.begin_history_group();
+        });
+        let st_r = state.clone();
+        let sync_r = on_sync.clone();
+        g.connect_released(move |_, _, _, _| {
+            st_r.borrow_mut().doc.end_history_group();
+            sync_r();
+        });
+        sc.add_controller(g);
+
         let f = apply_live.clone();
         sc.connect_value_changed(move |_| f());
     }
@@ -248,10 +261,16 @@ pub fn show_adjustment_dialog(
     tb_view.set_content(Some(&content));
     dlg.set_child(Some(&tb_view));
 
+    let st_close = state.clone();
+    let sync_close = on_sync.clone();
+    dlg.connect_closed(move |_| {
+        st_close.borrow_mut().doc.seal_history_coalescing();
+        sync_close();
+    });
+
     let d1 = dlg.clone();
     b_ok.connect_clicked(move |_| {
         d1.close();
-        on_sync();
     });
     dlg.present(Some(win));
 }

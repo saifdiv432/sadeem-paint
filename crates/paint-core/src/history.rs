@@ -1,12 +1,15 @@
 //! Memory-efficient Tile-based (64x64) + Structural Undo/Redo history stack.
 
 use crate::buffer::PixelBuffer;
-use crate::layer::{BlendMode, Layer};
+use crate::layer::{AdjustmentLayerParams, BlendMode, Layer, LayerEffects};
 use std::collections::HashMap;
+use std::time::{Duration, Instant};
 
 pub const TILE_SIZE: u32 = 64;
 /// Default memory cap for undo/redo history (256 MiB) so multi-layer high-MP editing never OOMs.
 pub const DEFAULT_MAX_HISTORY_BYTES: usize = 256 * 1024 * 1024;
+/// Consecutive slider updates within this window coalesce into a single Undo step.
+const COALESCE_WINDOW: Duration = Duration::from_millis(600);
 
 #[derive(Debug, Clone)]
 pub struct TileData {
@@ -211,6 +214,21 @@ pub enum HistoryEntry {
         before: LayerMetaState,
         after: LayerMetaState,
     },
+    LayerOpacity {
+        layer_index: usize,
+        before: f32,
+        after: f32,
+    },
+    LayerAdjustment {
+        layer_index: usize,
+        before: AdjustmentLayerParams,
+        after: AdjustmentLayerParams,
+    },
+    LayerEffects {
+        layer_index: usize,
+        before: LayerEffects,
+        after: LayerEffects,
+    },
     LayerSnapshot {
         layer_index: usize,
         before: Layer,
@@ -232,6 +250,9 @@ impl HistoryEntry {
             HistoryEntry::LayerMeta { before, after, .. } => {
                 before.name.len() + after.name.len() + 64
             }
+            HistoryEntry::LayerOpacity { .. } => 32,
+            HistoryEntry::LayerAdjustment { .. } => 96,
+            HistoryEntry::LayerEffects { .. } => 128,
             HistoryEntry::LayerSnapshot { before, after, .. } => {
                 layer_byte_size(before) + layer_byte_size(after)
             }
@@ -249,6 +270,9 @@ pub struct HistoryStack {
     redo: Vec<HistoryEntry>,
     max_entries: usize,
     max_bytes: usize,
+    coalesce_open: bool,
+    last_coalesce_time: Option<Instant>,
+    explicit_group_depth: usize,
 }
 
 impl HistoryStack {
@@ -262,6 +286,9 @@ impl HistoryStack {
             redo: Vec::new(),
             max_entries: max_entries.max(8),
             max_bytes: max_bytes.max(1024 * 1024),
+            coalesce_open: false,
+            last_coalesce_time: None,
+            explicit_group_depth: 0,
         }
     }
 
@@ -284,9 +311,146 @@ impl HistoryStack {
         }
     }
 
+    fn can_coalesce_top(&self) -> bool {
+        if !self.coalesce_open {
+            return false;
+        }
+        if self.explicit_group_depth > 0 {
+            return true;
+        }
+        self.last_coalesce_time
+            .map(|t| t.elapsed() <= COALESCE_WINDOW)
+            .unwrap_or(false)
+    }
+
+    /// Seal any open slider coalescing window so the next change starts a new Undo step.
+    pub fn seal_coalescing(&mut self) {
+        self.coalesce_open = false;
+        self.last_coalesce_time = None;
+    }
+
+    /// Begin an explicit drag/gesture group so slow slider drags stay in one Undo step.
+    pub fn begin_group(&mut self) {
+        if self.explicit_group_depth == 0 {
+            self.seal_coalescing();
+        }
+        self.explicit_group_depth += 1;
+    }
+
+    /// End an explicit drag/gesture group and seal the coalesced Undo step.
+    pub fn end_group(&mut self) {
+        if self.explicit_group_depth > 0 {
+            self.explicit_group_depth -= 1;
+            if self.explicit_group_depth == 0 {
+                self.seal_coalescing();
+            }
+        }
+    }
+
     pub fn push(&mut self, entry: HistoryEntry) {
         self.redo.clear();
+        self.seal_coalescing();
         self.undo.push(entry);
+        self.enforce_limits();
+    }
+
+    pub fn push_or_coalesce_opacity(&mut self, layer_index: usize, before: f32, after: f32) {
+        self.redo.clear();
+        if self.can_coalesce_top() {
+            if let Some(HistoryEntry::LayerOpacity {
+                layer_index: li,
+                before: orig_before,
+                after: cur_after,
+            }) = self.undo.last_mut()
+            {
+                if *li == layer_index {
+                    *cur_after = after;
+                    self.last_coalesce_time = Some(Instant::now());
+                    if (*cur_after - *orig_before).abs() <= 1e-6 && self.explicit_group_depth == 0 {
+                        self.undo.pop();
+                        self.seal_coalescing();
+                    }
+                    return;
+                }
+            }
+        }
+        self.undo.push(HistoryEntry::LayerOpacity {
+            layer_index,
+            before,
+            after,
+        });
+        self.coalesce_open = true;
+        self.last_coalesce_time = Some(Instant::now());
+        self.enforce_limits();
+    }
+
+    pub fn push_or_coalesce_adjustment(
+        &mut self,
+        layer_index: usize,
+        before: AdjustmentLayerParams,
+        after: AdjustmentLayerParams,
+    ) {
+        self.redo.clear();
+        if self.can_coalesce_top() {
+            if let Some(HistoryEntry::LayerAdjustment {
+                layer_index: li,
+                before: orig_before,
+                after: cur_after,
+            }) = self.undo.last_mut()
+            {
+                if *li == layer_index {
+                    *cur_after = after;
+                    self.last_coalesce_time = Some(Instant::now());
+                    if *cur_after == *orig_before && self.explicit_group_depth == 0 {
+                        self.undo.pop();
+                        self.seal_coalescing();
+                    }
+                    return;
+                }
+            }
+        }
+        self.undo.push(HistoryEntry::LayerAdjustment {
+            layer_index,
+            before,
+            after,
+        });
+        self.coalesce_open = true;
+        self.last_coalesce_time = Some(Instant::now());
+        self.enforce_limits();
+    }
+
+    pub fn push_or_coalesce_effects(
+        &mut self,
+        layer_index: usize,
+        before: LayerEffects,
+        after: LayerEffects,
+    ) {
+        self.redo.clear();
+        if self.can_coalesce_top() {
+            if let Some(HistoryEntry::LayerEffects {
+                layer_index: li,
+                before: orig_before,
+                after: cur_after,
+            }) = self.undo.last_mut()
+            {
+                if *li == layer_index {
+                    *cur_after = after;
+                    self.last_coalesce_time = Some(Instant::now());
+                    if *cur_after == *orig_before && self.explicit_group_depth == 0 {
+                        self.undo.pop();
+                        self.seal_coalescing();
+                    }
+                    return;
+                }
+            }
+        }
+        self.undo.push(HistoryEntry::LayerEffects {
+            layer_index,
+            before,
+            after,
+        });
+        self.coalesce_open = true;
+        self.last_coalesce_time = Some(Instant::now());
         self.enforce_limits();
     }
 
@@ -309,15 +473,19 @@ impl HistoryStack {
     pub fn clear(&mut self) {
         self.undo.clear();
         self.redo.clear();
+        self.seal_coalescing();
+        self.explicit_group_depth = 0;
     }
 
     pub fn pop_undo(&mut self) -> Option<HistoryEntry> {
+        self.seal_coalescing();
         let e = self.undo.pop()?;
         self.redo.push(e.clone());
         Some(e)
     }
 
     pub fn pop_redo(&mut self) -> Option<HistoryEntry> {
+        self.seal_coalescing();
         let e = self.redo.pop()?;
         self.undo.push(e.clone());
         Some(e)

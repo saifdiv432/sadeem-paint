@@ -2223,6 +2223,24 @@ pub fn build_main_window(
     {
         let get_t = active_tab.clone();
         let sync_f = syncing_ui.clone();
+        let sy_c = sync_ui.clone();
+        let drag_g = gtk4::GestureClick::new();
+        let get_t_p = active_tab.clone();
+        drag_g.connect_pressed(move |_, _, _, _| {
+            if let Some((st_rc, _, _)) = get_t_p() {
+                st_rc.borrow_mut().doc.begin_history_group();
+            }
+        });
+        let get_t_r = active_tab.clone();
+        let sy_r = sync_ui.clone();
+        drag_g.connect_released(move |_, _, _, _| {
+            if let Some((st_rc, _, _)) = get_t_r() {
+                st_rc.borrow_mut().doc.end_history_group();
+            }
+            sy_r();
+        });
+        layer_op_scale.add_controller(drag_g);
+
         layer_op_scale.connect_value_changed(move |sc| {
             if *sync_f.borrow() {
                 return;
@@ -2234,6 +2252,7 @@ pub fn build_main_window(
                 st.invalidate();
                 drop(st);
                 cv.queue_draw();
+                sy_c();
             }
         });
     }

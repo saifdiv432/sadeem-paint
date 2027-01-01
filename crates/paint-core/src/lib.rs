@@ -251,6 +251,33 @@ impl Document {
                     before.apply_to(layer);
                 }
             }
+            HistoryEntry::LayerOpacity {
+                layer_index,
+                before,
+                ..
+            } => {
+                if let Some(layer) = self.layers.get_mut(layer_index) {
+                    layer.opacity = before;
+                }
+            }
+            HistoryEntry::LayerAdjustment {
+                layer_index,
+                before,
+                ..
+            } => {
+                if let Some(layer) = self.layers.get_mut(layer_index) {
+                    layer.kind = LayerKind::Adjustment(before);
+                }
+            }
+            HistoryEntry::LayerEffects {
+                layer_index,
+                before,
+                ..
+            } => {
+                if let Some(layer) = self.layers.get_mut(layer_index) {
+                    layer.effects = before;
+                }
+            }
             HistoryEntry::LayerSnapshot {
                 layer_index,
                 before,
@@ -293,6 +320,33 @@ impl Document {
             } => {
                 if let Some(layer) = self.layers.get_mut(layer_index) {
                     after.apply_to(layer);
+                }
+            }
+            HistoryEntry::LayerOpacity {
+                layer_index,
+                after,
+                ..
+            } => {
+                if let Some(layer) = self.layers.get_mut(layer_index) {
+                    layer.opacity = after;
+                }
+            }
+            HistoryEntry::LayerAdjustment {
+                layer_index,
+                after,
+                ..
+            } => {
+                if let Some(layer) = self.layers.get_mut(layer_index) {
+                    layer.kind = LayerKind::Adjustment(after);
+                }
+            }
+            HistoryEntry::LayerEffects {
+                layer_index,
+                after,
+                ..
+            } => {
+                if let Some(layer) = self.layers.get_mut(layer_index) {
+                    layer.effects = after;
                 }
             }
             HistoryEntry::LayerSnapshot {
@@ -420,21 +474,46 @@ impl Document {
         inserted_idx
     }
 
+    pub fn begin_history_group(&mut self) {
+        self.history.begin_group();
+    }
+
+    pub fn end_history_group(&mut self) {
+        self.history.end_group();
+    }
+
+    pub fn seal_history_coalescing(&mut self) {
+        self.history.seal_coalescing();
+    }
+
     pub fn update_active_adjustment(&mut self, params: AdjustmentLayerParams) {
-        if let Some(layer) = self.layers.get_mut(self.active_layer) {
-            if matches!(layer.kind, LayerKind::Adjustment(_)) {
-                layer.kind = LayerKind::Adjustment(params);
-                self.dirty = true;
-            }
+        let idx = self.active_layer;
+        let Some(layer) = self.layers.get_mut(idx) else {
+            return;
+        };
+        let LayerKind::Adjustment(before) = layer.kind else {
+            return;
+        };
+        if before == params {
+            return;
         }
+        layer.kind = LayerKind::Adjustment(params);
+        self.history.push_or_coalesce_adjustment(idx, before, params);
+        self.dirty = true;
     }
 
     pub fn update_active_effects(&mut self, fx: LayerEffects) {
-        self.push_structural_change(|doc| {
-            if let Some(l) = doc.layers.get_mut(doc.active_layer) {
-                l.effects = fx;
-            }
-        });
+        let idx = self.active_layer;
+        let Some(layer) = self.layers.get_mut(idx) else {
+            return;
+        };
+        let before = layer.effects;
+        if before == fx {
+            return;
+        }
+        layer.effects = fx;
+        self.history.push_or_coalesce_effects(idx, before, fx);
+        self.dirty = true;
     }
 
     pub fn add_mask_to_active(&mut self, reveal_all: bool) {
@@ -769,12 +848,16 @@ impl Document {
 
     pub fn set_layer_opacity(&mut self, idx: usize, opacity: f32) {
         let op = opacity.clamp(0.0, 1.0);
-        if let Some(l) = self.layers.get(idx) {
-            if (l.opacity - op).abs() <= 0.001 {
-                return;
-            }
+        let Some(layer) = self.layers.get_mut(idx) else {
+            return;
+        };
+        let before = layer.opacity;
+        if (before - op).abs() <= 0.001 {
+            return;
         }
-        self.push_layer_meta_change(idx, |l| l.opacity = op);
+        layer.opacity = op;
+        self.history.push_or_coalesce_opacity(idx, before, op);
+        self.dirty = true;
     }
 
     pub fn set_layer_blend_mode(&mut self, idx: usize, mode: BlendMode) {
@@ -1830,5 +1913,69 @@ mod tests {
         assert!(doc.redo());
         assert_eq!(doc.layers[0].buffer.get_pixel(10, 10), before_undo);
         let _ = orig_px;
+    }
+
+    #[test]
+    fn test_slider_coalescing_for_opacity_adjustments_and_effects() {
+        let mut doc = Document::new(64, 64, Rgba::rgb(80, 120, 160), "BG");
+        doc.add_layer("Obj", Rgba::rgb(200, 100, 50));
+        let idx = doc.active_layer;
+
+        // Two separate opacity drags separated by seal_history_coalescing -> 2 undo steps
+        for v in (60..100).rev() {
+            doc.set_layer_opacity(idx, v as f32 / 100.0);
+        }
+        doc.seal_history_coalescing();
+        for v in (20..60).rev() {
+            doc.set_layer_opacity(idx, v as f32 / 100.0);
+        }
+        assert!(doc.undo());
+        assert!((doc.layers[idx].opacity - 0.60).abs() < 0.002);
+        assert!(doc.undo());
+        assert!((doc.layers[idx].opacity - 1.0).abs() < 0.002);
+        assert!(doc.redo());
+        assert!((doc.layers[idx].opacity - 0.60).abs() < 0.002);
+        assert!(doc.redo());
+        assert!((doc.layers[idx].opacity - 0.20).abs() < 0.002);
+
+        // Effects live drag coalesces into 1 undo step preserving before & after
+        let fx_before = doc.layers[idx].effects;
+        for b in 1..=12u32 {
+            doc.update_active_effects(LayerEffects {
+                drop_shadow: true,
+                shadow_blur: b,
+                ..fx_before
+            });
+        }
+        let fx_after = doc.layers[idx].effects;
+        assert_eq!(fx_after.shadow_blur, 12);
+        assert!(doc.undo());
+        assert_eq!(doc.layers[idx].effects, fx_before);
+        assert!(doc.redo());
+        assert_eq!(doc.layers[idx].effects, fx_after);
+
+        // Adjustment drag coalesces into 1 undo step and never deletes the layer
+        doc.add_adjustment_layer("Adj", AdjustmentLayerParams::default());
+        let adj_count = doc.layers.len();
+        for step in 1..=20 {
+            doc.update_active_adjustment(AdjustmentLayerParams {
+                exposure: step as f32 * 0.05,
+                ..Default::default()
+            });
+        }
+        assert!(doc.undo());
+        assert_eq!(doc.layers.len(), adj_count);
+        assert_eq!(
+            doc.layers[doc.active_layer].kind,
+            LayerKind::Adjustment(AdjustmentLayerParams::default())
+        );
+        assert!(doc.redo());
+        assert_eq!(
+            doc.layers[doc.active_layer].kind,
+            LayerKind::Adjustment(AdjustmentLayerParams {
+                exposure: 1.0,
+                ..Default::default()
+            })
+        );
     }
 }
