@@ -125,7 +125,8 @@ pub fn show_original_protected_dialog(
     dlg.present(Some(win));
 }
 
-/// Non-destructive Lighting & Color Adjustment Layer dialog (live preview on canvas!).
+/// Non-destructive Lighting & Color Adjustment Layer dialog (superseded by inline Inspector in C4).
+#[allow(dead_code)]
 pub fn show_adjustment_dialog(
     win: &adw::ApplicationWindow,
     state: Rc<RefCell<AppState>>,
@@ -275,7 +276,8 @@ pub fn show_adjustment_dialog(
     dlg.present(Some(win));
 }
 
-/// Photoshop-style Layer Effects (fx) dialog: Drop Shadow, Outer Glow, Outer Stroke.
+/// Photoshop-style Layer Effects (fx) dialog (superseded by inline Inspector in C4).
+#[allow(dead_code)]
 pub fn show_layer_fx_dialog(
     win: &adw::ApplicationWindow,
     state: Rc<RefCell<AppState>>,
@@ -618,6 +620,7 @@ pub fn show_resize_skew_dialog(
         .title(tr(StrKey::ResizeAndSkew))
         .content_width(360)
         .build();
+    dlg.add_css_class("sadeem-dialog");
     let content = GtkBox::new(Orientation::Vertical, 12);
     content.set_margin_top(16);
     content.set_margin_bottom(16);
@@ -825,6 +828,7 @@ pub fn show_ai_upscale_dialog(
         .title(tr(StrKey::AiUpscaleTitle))
         .content_width(400)
         .build();
+    dlg.add_css_class("sadeem-dialog");
     let content = GtkBox::new(Orientation::Vertical, 12);
     content.set_margin_top(16);
     content.set_margin_bottom(16);
@@ -1077,6 +1081,7 @@ fn present_bokeh_controls(
         .title(tr(StrKey::AiBokehTitle))
         .content_width(390)
         .build();
+    dlg.add_css_class("sadeem-dialog");
     let content = GtkBox::new(Orientation::Vertical, 10);
     content.set_margin_top(14);
     content.set_margin_bottom(14);
@@ -1310,9 +1315,8 @@ pub fn run_ai_smart_select_click(
     });
 }
 
-/// Photoshop/Photopea-style Pro Export Dialog:
-/// Format (PNG / JPEG / WebP / TIFF / BMP / GIF / ICO / ORA Editable Project),
-/// Quality slider (10–100%), Scale presets + custom W×H with aspect lock, and live estimated file size!
+/// Photoshop/Photopea-style Pro Export Dialog (superseded by Export Popover Card in C5).
+#[allow(dead_code)]
 pub fn show_export_dialog(
     win: &adw::ApplicationWindow,
     toast_overlay: &adw::ToastOverlay,
@@ -1623,6 +1627,7 @@ pub fn show_transform_layer_dialog(
         .title(tr(StrKey::TransformLayer))
         .content_width(360)
         .build();
+    dlg.add_css_class("sadeem-dialog");
     let content = GtkBox::new(Orientation::Vertical, 12);
     content.set_margin_top(16);
     content.set_margin_bottom(16);

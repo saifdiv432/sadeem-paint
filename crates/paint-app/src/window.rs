@@ -2,17 +2,17 @@
 
 use crate::canvas::{build_canvas_widget, CanvasCallbacks};
 use crate::dialogs::{
-    run_ai_magic_erase, run_ai_smart_select_click, show_adjustment_dialog, show_ai_bg_dialog,
+    run_ai_magic_erase, run_ai_smart_select_click, show_ai_bg_dialog,
     show_ai_bokeh_dialog, show_ai_upscale_dialog, show_confirm_delete_layer_dialog,
-    show_export_dialog, show_layer_fx_dialog, show_original_protected_dialog, show_print_dialog,
+    show_original_protected_dialog, show_print_dialog,
     show_resize_skew_dialog, show_transform_layer_dialog,
 };
 use crate::i18n::{is_rtl, tr, StrKey};
 use crate::icons::{
     self, shape_preview_svg, svg_icon, ICON_ADJUSTMENT, ICON_AI_STUDIO, ICON_BLUR_DROP, ICON_BRUSH,
     ICON_CROP, ICON_ERASER, ICON_EYEDROPPER, ICON_FILL, ICON_FX, ICON_GRADIENT,
-    ICON_LOCK, ICON_MAGIC_ERASER, ICON_MAGIC_WAND, ICON_MASK, ICON_MOVE, ICON_SELECT_LASSO,
-    ICON_SELECT_RECT, ICON_SHAPES, ICON_SMART_SELECT, ICON_STEP_STAMP, ICON_TEXT, ICON_UNLOCK,
+    ICON_MAGIC_ERASER, ICON_MAGIC_WAND, ICON_MASK, ICON_MOVE, ICON_SELECT_LASSO,
+    ICON_SELECT_RECT, ICON_SHAPES, ICON_SMART_SELECT, ICON_STEP_STAMP, ICON_TEXT,
 };
 use crate::state::{AppState, CropAspect, Tool};
 use crate::tongue::Tongue;
@@ -24,14 +24,18 @@ use gtk4::prelude::*;
 use gtk4::{
     Align, Box as GtkBox, Button, CheckButton, ColorDialog, ColorDialogButton, DrawingArea,
     DropDown, DropTarget, Entry, EventControllerKey, FileDialog, FileFilter, FlowBox, Grid, Image,
-    Label, MenuButton, Orientation, Overlay, PolicyType, Popover, PropagationPhase, ScrolledWindow,
-    SelectionMode, SpinButton, Spinner, Stack, StackTransitionType, StringList, Switch,
-    ToggleButton, Widget,
+    Label, MenuButton, Orientation, Overlay, PolicyType, Popover, ProgressBar, PropagationPhase,
+    ScrolledWindow, SelectionMode, SpinButton, Spinner, Stack, StackTransitionType, StringList,
+    Switch, ToggleButton, Widget,
 };
 use libadwaita as adw;
 use libadwaita::prelude::*;
+use sadeem_paint_core::ai_bg::{
+    compute_ai_foreground_mask_for, defringe_foreground_with_mask, download_model,
+    is_onnxruntime_available, resolve_best_bg_model, resolve_installed_model, AiBgModel,
+};
 use sadeem_paint_core::brush::{BlurMode, BrushKind};
-use sadeem_paint_core::buffer::PixelBuffer;
+use sadeem_paint_core::buffer::{PixelBuffer, ResizeFilter};
 use sadeem_paint_core::color::{Rgba, DEFAULT_PALETTE};
 use sadeem_paint_core::fill::GradientKind;
 use sadeem_paint_core::layer::{AdjustmentLayerParams, BlendMode, LayerEffects, LayerKind};
@@ -41,6 +45,8 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 struct TabDoc {
     state: Rc<RefCell<AppState>>,
@@ -727,14 +733,24 @@ pub fn build_main_window(
     page_zoom.append(&btn_tongue_fit);
     tongue.add_tool_page("zoom", &page_zoom);
 
-    // AI progress mode inside Tongue (indeterminate spinner/bar when duration unknown, NO fake %)
+    // AI progress mode inside Tongue (spinner + optional real ProgressBar & % when known; NO fake %)
     let ai_spinner = Spinner::new();
     ai_spinner.set_size_request(18, 18);
     let ai_busy_lbl = Label::new(Some(tr(StrKey::AiProcessing)));
+    let ai_progress_bar = ProgressBar::new();
+    ai_progress_bar.set_size_request(104, -1);
+    ai_progress_bar.set_valign(Align::Center);
+    ai_progress_bar.set_visible(false);
+    let ai_pct_lbl = Label::new(Some(""));
+    ai_pct_lbl.add_css_class("sadeem-tabular");
+    ai_pct_lbl.set_direction(gtk4::TextDirection::Ltr);
+    ai_pct_lbl.set_visible(false);
     let btn_ai_cancel = Button::with_label(tr(StrKey::Cancel));
     btn_ai_cancel.add_css_class("sadeem-ghost-btn");
     tongue.ai_box.append(&ai_spinner);
     tongue.ai_box.append(&ai_busy_lbl);
+    tongue.ai_box.append(&ai_progress_bar);
+    tongue.ai_box.append(&ai_pct_lbl);
     tongue.ai_box.append(&btn_ai_cancel);
 
     // Completion / Toast mode inside Tongue (checkmark + message + Undo for ~4s)
@@ -1279,8 +1295,147 @@ pub fn build_main_window(
 
     inspector_stack.add_named(&layers_tab_box, Some("layers"));
 
-    // === Tab 2: AI (populated fully in C5; ready with 5 cards container) ===
-    let ai_tab_box = GtkBox::new(Orientation::Vertical, 6);
+    // === Tab 2: AI Studio (5 Cards with model install status, download size, local privacy note, DESIGN.md §7) ===
+    let ai_tab_box = GtkBox::new(Orientation::Vertical, 8);
+    ai_tab_box.set_margin_top(2);
+    ai_tab_box.set_margin_bottom(4);
+
+    let make_ai_card = |icon_name: &str, title: &str, desc: &str| -> (GtkBox, Label, Button) {
+        let card = GtkBox::new(Orientation::Vertical, 6);
+        card.add_css_class("sadeem-ai-card");
+
+        let top = GtkBox::new(Orientation::Horizontal, 6);
+        let ic = Image::from_icon_name(icon_name);
+        ic.set_pixel_size(16);
+        let lbl_t = Label::new(Some(title));
+        lbl_t.set_xalign(0.0);
+        lbl_t.set_hexpand(true);
+        lbl_t.add_css_class("heading");
+        let lbl_size = Label::new(Some(""));
+        lbl_size.add_css_class("sadeem-layer-tag");
+        lbl_size.set_direction(gtk4::TextDirection::Ltr);
+        lbl_size.set_visible(false);
+        top.append(&ic);
+        top.append(&lbl_t);
+        top.append(&lbl_size);
+
+        let lbl_d = Label::new(Some(desc));
+        lbl_d.set_xalign(0.0);
+        lbl_d.set_wrap(true);
+        lbl_d.add_css_class("sadeem-dim-text");
+
+        let btn = Button::new();
+        btn.add_css_class("sadeem-secondary-btn");
+        btn.set_halign(Align::Start);
+
+        card.append(&top);
+        card.append(&lbl_d);
+        card.append(&btn);
+        (card, lbl_size, btn)
+    };
+
+    let (card_bg, lbl_bg_sz, btn_ai_card_bg) =
+        make_ai_card(ICON_AI_STUDIO, tr(StrKey::AiBgTitle), tr(StrKey::AiBgDesc));
+    let (card_erase, lbl_erase_sz, btn_ai_card_erase) = make_ai_card(
+        ICON_MAGIC_ERASER,
+        tr(StrKey::ToolMagicEraser),
+        tr(StrKey::AiMagicEraseHint),
+    );
+    let (card_sam, lbl_sam_sz, btn_ai_card_sam) = make_ai_card(
+        ICON_SMART_SELECT,
+        tr(StrKey::ToolSmartSelect),
+        tr(StrKey::AiSmartSelectHint),
+    );
+    let (card_up, lbl_up_sz, btn_ai_card_up) = make_ai_card(
+        "view-fullscreen-symbolic",
+        tr(StrKey::AiUpscaleTitle),
+        tr(StrKey::AiUpscaleDesc),
+    );
+    let (card_bokeh, lbl_bokeh_sz, btn_ai_card_bokeh) = make_ai_card(
+        ICON_BLUR_DROP,
+        tr(StrKey::AiBokehTitle),
+        tr(StrKey::AiBokehDesc),
+    );
+
+    ai_tab_box.append(&card_bg);
+    ai_tab_box.append(&card_erase);
+    ai_tab_box.append(&card_sam);
+    ai_tab_box.append(&card_up);
+    ai_tab_box.append(&card_bokeh);
+
+    let lbl_ai_local = Label::new(Some(tr(StrKey::AiLocalNote)));
+    lbl_ai_local.add_css_class("sadeem-muted-note");
+    lbl_ai_local.set_wrap(true);
+    lbl_ai_local.set_xalign(0.0);
+    lbl_ai_local.set_margin_top(4);
+    lbl_ai_local.set_margin_start(4);
+    lbl_ai_local.set_margin_end(4);
+    ai_tab_box.append(&lbl_ai_local);
+
+    let ai_card_buttons: Rc<Vec<Button>> = Rc::new(vec![
+        btn_ai_card_bg.clone(),
+        btn_ai_card_erase.clone(),
+        btn_ai_card_sam.clone(),
+        btn_ai_card_up.clone(),
+        btn_ai_card_bokeh.clone(),
+    ]);
+
+    let refresh_ai_cards: Rc<dyn Fn()> = {
+        let b_bg = btn_ai_card_bg.clone();
+        let s_bg = lbl_bg_sz.clone();
+        let b_er = btn_ai_card_erase.clone();
+        let s_er = lbl_erase_sz.clone();
+        let b_sm = btn_ai_card_sam.clone();
+        let s_sm = lbl_sam_sz.clone();
+        let b_up = btn_ai_card_up.clone();
+        let s_up = lbl_up_sz.clone();
+        let b_bk = btn_ai_card_bokeh.clone();
+        let s_bk = lbl_bokeh_sz.clone();
+        Rc::new(move || {
+            let set_card = |installed: bool, size: &str, ready_verb: &str, btn: &Button, sz_lbl: &Label| {
+                if installed {
+                    sz_lbl.set_visible(false);
+                    btn.set_label(ready_verb);
+                } else {
+                    sz_lbl.set_text(size);
+                    sz_lbl.set_visible(true);
+                    btn.set_label(tr(StrKey::AiDownloadAndRun));
+                }
+            };
+            set_card(resolve_best_bg_model().is_some(), "85 MB", tr(StrKey::AiRun), &b_bg, &s_bg);
+            set_card(
+                resolve_installed_model(AiBgModel::LamaInpaint).is_some(),
+                "88 MB",
+                tr(StrKey::AiStart),
+                &b_er,
+                &s_er,
+            );
+            set_card(
+                resolve_installed_model(AiBgModel::MobileSamEncoder).is_some()
+                    && resolve_installed_model(AiBgModel::MobileSamDecoder).is_some(),
+                "43 MB",
+                tr(StrKey::AiStart),
+                &b_sm,
+                &s_sm,
+            );
+            set_card(
+                resolve_installed_model(AiBgModel::RealEsrganX4).is_some(),
+                "4.7 MB",
+                tr(StrKey::AiUpscaleVerb),
+                &b_up,
+                &s_up,
+            );
+            set_card(
+                resolve_installed_model(AiBgModel::DepthAnythingV2).is_some(),
+                "26 MB",
+                tr(StrKey::AiAdjust),
+                &b_bk,
+                &s_bk,
+            );
+        })
+    };
+    refresh_ai_cards();
+
     let ai_tab_scroll = ScrolledWindow::builder()
         .hscrollbar_policy(PolicyType::Never)
         .vscrollbar_policy(PolicyType::Automatic)
@@ -1324,20 +1479,66 @@ pub fn build_main_window(
         })
     };
 
+    let ai_cancel_flag: Rc<RefCell<Option<Arc<AtomicBool>>>> = Rc::new(RefCell::new(None));
+
+    let set_ai_progress: Rc<dyn Fn(&str, Option<f64>)> = {
+        let tg = tongue.clone();
+        let spin = ai_spinner.clone();
+        let lbl = ai_busy_lbl.clone();
+        let pbar = ai_progress_bar.clone();
+        let plbl = ai_pct_lbl.clone();
+        let cards = ai_card_buttons.clone();
+        Rc::new(move |text: &str, frac: Option<f64>| {
+            for b in cards.iter() {
+                b.set_sensitive(false);
+            }
+            lbl.set_text(text);
+            if let Some(f) = frac {
+                let c = f.clamp(0.0, 1.0);
+                spin.stop();
+                spin.set_visible(false);
+                pbar.set_visible(true);
+                pbar.set_fraction(c);
+                plbl.set_text(&format!("{}%", (c * 100.0).round() as i32));
+                plbl.set_visible(true);
+            } else {
+                pbar.set_visible(false);
+                plbl.set_visible(false);
+                spin.set_visible(true);
+                spin.start();
+            }
+            tg.show_mode("ai");
+        })
+    };
+
     let set_ai_busy: Rc<dyn Fn(Option<&str>)> = {
         let tg = tongue.clone();
         let spin = ai_spinner.clone();
         let lbl = ai_busy_lbl.clone();
+        let pbar = ai_progress_bar.clone();
+        let plbl = ai_pct_lbl.clone();
         let notice = show_tongue_notice.clone();
+        let cards = ai_card_buttons.clone();
         let was_busy = Rc::new(std::cell::Cell::new(false));
         Rc::new(move |msg| {
             if let Some(text) = msg {
                 was_busy.set(true);
+                for b in cards.iter() {
+                    b.set_sensitive(false);
+                }
+                pbar.set_visible(false);
+                plbl.set_visible(false);
+                spin.set_visible(true);
                 lbl.set_text(text);
                 spin.start();
                 tg.show_mode("ai");
             } else {
                 spin.stop();
+                pbar.set_visible(false);
+                plbl.set_visible(false);
+                for b in cards.iter() {
+                    b.set_sensitive(true);
+                }
                 if was_busy.replace(false) {
                     notice(tr(StrKey::AiDoneMask), true, false);
                 } else {
@@ -2795,9 +2996,23 @@ pub fn build_main_window(
     {
         let get_t = active_tab.clone();
         let tg_c = tongue.clone();
+        let cf_c = ai_cancel_flag.clone();
+        let cards_c = ai_card_buttons.clone();
+        let spin_c = ai_spinner.clone();
+        let pbar_c = ai_progress_bar.clone();
+        let plbl_c = ai_pct_lbl.clone();
         btn_ai_cancel.connect_clicked(move |_| {
+            if let Some(flag) = cf_c.borrow_mut().take() {
+                flag.store(true, Ordering::Relaxed);
+            }
             if let Some((st_rc, _, _)) = get_t() {
                 st_rc.borrow_mut().ai_busy = false;
+            }
+            spin_c.stop();
+            pbar_c.set_visible(false);
+            plbl_c.set_visible(false);
+            for b in cards_c.iter() {
+                b.set_sensitive(true);
             }
             tg_c.show_mode("tools");
         });
@@ -3666,10 +3881,326 @@ pub fn build_main_window(
         })
     };
 
-    // Header AI button opens Inspector (will switch to AI tab in C5; opens AI BG tool until then)
+    // Header AI button opens Inspector and switches to the AI tab
     {
-        let f_ai = open_ai_bg.clone();
-        btn_ai_header.connect_clicked(move |_| f_ai());
+        let sv_c = split_view.clone();
+        let is_c = inspector_stack.clone();
+        let b_ai_tab = insp_seg_btns[1].clone();
+        let ref_c = refresh_ai_cards.clone();
+        btn_ai_header.connect_clicked(move |_| {
+            sv_c.set_show_sidebar(true);
+            b_ai_tab.set_active(true);
+            is_c.set_visible_child_name("ai");
+            ref_c();
+        });
+    }
+
+    // ---- Wire 5 AI Studio Cards (with real model download progress, real cancel, and disabling other cards while running) ----
+    let download_models_then: Rc<dyn Fn(Vec<AiBgModel>, Box<dyn Fn()>)> = {
+        let cf_c = ai_cancel_flag.clone();
+        let prog_c = set_ai_progress.clone();
+        let notice_c = show_tongue_notice.clone();
+        let cards_c = ai_card_buttons.clone();
+        let ref_c = refresh_ai_cards.clone();
+        let tg_c = tongue.clone();
+        let spin_c = ai_spinner.clone();
+        let pbar_c = ai_progress_bar.clone();
+        let plbl_c = ai_pct_lbl.clone();
+        Rc::new(move |models: Vec<AiBgModel>, on_ready: Box<dyn Fn()>| {
+            let missing: Vec<AiBgModel> = models
+                .into_iter()
+                .filter(|&m| resolve_installed_model(m).is_none())
+                .collect();
+            if missing.is_empty() {
+                on_ready();
+                return;
+            }
+            let cancel = Arc::new(AtomicBool::new(false));
+            *cf_c.borrow_mut() = Some(cancel.clone());
+            prog_c(tr(StrKey::AiDownloading), Some(0.0));
+
+            enum DlMsg {
+                Prog(f64),
+                Done(Result<(), String>),
+            }
+            let (tx, rx) = std::sync::mpsc::channel::<DlMsg>();
+            let cancel_bg = cancel.clone();
+            std::thread::spawn(move || {
+                let total_models = missing.len().max(1) as f64;
+                for (mi, model) in missing.into_iter().enumerate() {
+                    if cancel_bg.load(Ordering::Relaxed) {
+                        let _ = tx.send(DlMsg::Done(Err("cancelled".into())));
+                        return;
+                    }
+                    let tx_p = tx.clone();
+                    let res = download_model(model, |dl, tot| {
+                        let sub = if tot > 0 {
+                            (dl as f64 / tot as f64).clamp(0.0, 1.0)
+                        } else {
+                            0.0
+                        };
+                        let overall = (mi as f64 + sub) / total_models;
+                        let _ = tx_p.send(DlMsg::Prog(overall));
+                    });
+                    if let Err(e) = res {
+                        let _ = tx.send(DlMsg::Done(Err(e)));
+                        return;
+                    }
+                }
+                let _ = tx.send(DlMsg::Done(Ok(())));
+            });
+
+            let prog_t = prog_c.clone();
+            let notice_t = notice_c.clone();
+            let cards_t = cards_c.clone();
+            let ref_t = ref_c.clone();
+            let cf_t = cf_c.clone();
+            let tg_t = tg_c.clone();
+            let spin_t = spin_c.clone();
+            let pbar_t = pbar_c.clone();
+            let plbl_t = plbl_c.clone();
+            let cancel_ui = cancel.clone();
+            let cb_slot = RefCell::new(Some(on_ready));
+            glib::timeout_add_local(std::time::Duration::from_millis(60), move || {
+                if cancel_ui.load(Ordering::Relaxed) {
+                    return glib::ControlFlow::Break;
+                }
+                while let Ok(msg) = rx.try_recv() {
+                    match msg {
+                        DlMsg::Prog(f) => {
+                            prog_t(tr(StrKey::AiDownloading), Some(f));
+                        }
+                        DlMsg::Done(res) => {
+                            *cf_t.borrow_mut() = None;
+                            spin_t.stop();
+                            pbar_t.set_visible(false);
+                            plbl_t.set_visible(false);
+                            for b in cards_t.iter() {
+                                b.set_sensitive(true);
+                            }
+                            ref_t();
+                            match res {
+                                Ok(()) => {
+                                    tg_t.show_mode("tools");
+                                    if let Some(f) = cb_slot.borrow_mut().take() {
+                                        f();
+                                    }
+                                }
+                                Err(e) => {
+                                    notice_t(&format!("{}: {e}", tr(StrKey::ErrorTitle)), false, true);
+                                }
+                            }
+                            return glib::ControlFlow::Break;
+                        }
+                    }
+                }
+                glib::ControlFlow::Continue
+            });
+        })
+    };
+
+    // Card 1: Remove Background (runs directly in background thread with Tongue progress + real Cancel + Done/Undo!)
+    let run_ai_bg_direct: Rc<dyn Fn()> = {
+        let get_t = active_tab.clone();
+        let win_c = window.clone();
+        let sy_c = call_sync.clone();
+        let cf_c = ai_cancel_flag.clone();
+        let prog_c = set_ai_progress.clone();
+        let notice_c = show_tongue_notice.clone();
+        let cards_c = ai_card_buttons.clone();
+        let spin_c = ai_spinner.clone();
+        let pbar_c = ai_progress_bar.clone();
+        let plbl_c = ai_pct_lbl.clone();
+        let fallback_dlg = open_ai_bg.clone();
+        Rc::new(move || {
+            let Some((st_rc, cv, _)) = get_t() else {
+                return;
+            };
+            if !is_onnxruntime_available() {
+                fallback_dlg();
+                return;
+            }
+            let Some((model, model_path)) = resolve_best_bg_model() else {
+                fallback_dlg();
+                return;
+            };
+            if st_rc.borrow().doc.is_active_layer_locked() {
+                show_original_protected_dialog(&win_c, st_rc, cv, sy_c.clone());
+                return;
+            }
+            let src_buf = {
+                let mut st = st_rc.borrow_mut();
+                if st.ai_busy {
+                    return;
+                }
+                st.ai_busy = true;
+                st.doc
+                    .active_layer_ref()
+                    .map(|l| l.buffer.clone())
+                    .unwrap_or_else(|| st.doc.composite())
+            };
+            let cancel = Arc::new(AtomicBool::new(false));
+            *cf_c.borrow_mut() = Some(cancel.clone());
+            prog_c(tr(StrKey::AiBgTitle), None);
+
+            let (tx, rx) = std::sync::mpsc::channel::<Result<(PixelBuffer, PixelBuffer), String>>();
+            let cancel_bg = cancel.clone();
+            std::thread::spawn(move || {
+                if cancel_bg.load(Ordering::Relaxed) {
+                    return;
+                }
+                let res = compute_ai_foreground_mask_for(&src_buf, model, &model_path).map(|mask| {
+                    let fg = defringe_foreground_with_mask(&src_buf, &mask);
+                    (fg, mask)
+                });
+                if !cancel_bg.load(Ordering::Relaxed) {
+                    let _ = tx.send(res);
+                }
+            });
+
+            let notice_t = notice_c.clone();
+            let cards_t = cards_c.clone();
+            let cf_t = cf_c.clone();
+            let spin_t = spin_c.clone();
+            let pbar_t = pbar_c.clone();
+            let plbl_t = plbl_c.clone();
+            let sy_t = sy_c.clone();
+            let cancel_ui = cancel.clone();
+            glib::timeout_add_local(std::time::Duration::from_millis(50), move || {
+                if cancel_ui.load(Ordering::Relaxed) {
+                    return glib::ControlFlow::Break;
+                }
+                if let Ok(res) = rx.try_recv() {
+                    *cf_t.borrow_mut() = None;
+                    spin_t.stop();
+                    pbar_t.set_visible(false);
+                    plbl_t.set_visible(false);
+                    for b in cards_t.iter() {
+                        b.set_sensitive(true);
+                    }
+                    let mut st = st_rc.borrow_mut();
+                    st.ai_busy = false;
+                    match res {
+                        Ok((fg, mask)) => {
+                            st.doc.set_active_layer_bg_removed(fg, mask);
+                            st.invalidate();
+                            drop(st);
+                            cv.queue_draw();
+                            sy_t();
+                            notice_t(tr(StrKey::AiDoneMask), true, false);
+                        }
+                        Err(e) => {
+                            drop(st);
+                            notice_t(&format!("{}: {e}", tr(StrKey::ErrorTitle)), false, true);
+                        }
+                    }
+                    return glib::ControlFlow::Break;
+                }
+                glib::ControlFlow::Continue
+            });
+        })
+    };
+
+    {
+        let dl = download_models_then.clone();
+        let run_bg = run_ai_bg_direct.clone();
+        btn_ai_card_bg.connect_clicked(move |_| {
+            if resolve_best_bg_model().is_some() {
+                run_bg();
+            } else {
+                let run_bg2 = run_bg.clone();
+                dl(vec![AiBgModel::Ormbg1024], Box::new(move || run_bg2()));
+            }
+        });
+    }
+    // Card 2: Magic Eraser
+    {
+        let dl = download_models_then.clone();
+        let get_t = active_tab.clone();
+        let f_erase = do_ai_magic_erase.clone();
+        let sel_fn = select_tool.clone();
+        btn_ai_card_erase.connect_clicked(move |_| {
+            let get_t2 = get_t.clone();
+            let f_erase2 = f_erase.clone();
+            let sel_fn2 = sel_fn.clone();
+            dl(
+                vec![AiBgModel::LamaInpaint],
+                Box::new(move || {
+                    if let Some((st_rc, _, _)) = get_t2() {
+                        let has_target = st_rc
+                            .borrow()
+                            .magic_erase_mask
+                            .as_ref()
+                            .and_then(|m| m.bounds())
+                            .is_some()
+                            || st_rc.borrow().doc.selection.is_some();
+                        if has_target {
+                            f_erase2();
+                            return;
+                        }
+                    }
+                    sel_fn2(Tool::MagicEraser);
+                }),
+            );
+        });
+    }
+    // Card 3: Smart Select
+    {
+        let dl = download_models_then.clone();
+        let sel_fn = select_tool.clone();
+        btn_ai_card_sam.connect_clicked(move |_| {
+            let sel_fn2 = sel_fn.clone();
+            dl(
+                vec![AiBgModel::MobileSamEncoder, AiBgModel::MobileSamDecoder],
+                Box::new(move || sel_fn2(Tool::SmartSelect)),
+            );
+        });
+    }
+    // Card 4: Super-Resolution Upscale
+    {
+        let dl = download_models_then.clone();
+        let get_t = active_tab.clone();
+        let win_c = window.clone();
+        let to_c = toast_overlay.clone();
+        let sy_c = call_sync.clone();
+        btn_ai_card_up.connect_clicked(move |_| {
+            let get_t2 = get_t.clone();
+            let win_c2 = win_c.clone();
+            let to_c2 = to_c.clone();
+            let sy_c2 = sy_c.clone();
+            dl(
+                vec![AiBgModel::RealEsrganX4],
+                Box::new(move || {
+                    if let Some((st_rc, cv, _)) = get_t2() {
+                        show_ai_upscale_dialog(&win_c2, &to_c2, st_rc, cv, sy_c2.clone());
+                    }
+                }),
+            );
+        });
+    }
+    // Card 5: Depth Bokeh
+    {
+        let dl = download_models_then.clone();
+        let get_t = active_tab.clone();
+        let win_c = window.clone();
+        let to_c = toast_overlay.clone();
+        let sy_c = call_sync.clone();
+        let bz_c = set_ai_busy.clone();
+        btn_ai_card_bokeh.connect_clicked(move |_| {
+            let get_t2 = get_t.clone();
+            let win_c2 = win_c.clone();
+            let to_c2 = to_c.clone();
+            let sy_c2 = sy_c.clone();
+            let bz_c2 = bz_c.clone();
+            dl(
+                vec![AiBgModel::DepthAnythingV2],
+                Box::new(move || {
+                    if let Some((st_rc, cv, _)) = get_t2() {
+                        show_ai_bokeh_dialog(&win_c2, &to_c2, st_rc, cv, sy_c2.clone(), bz_c2.clone());
+                    }
+                }),
+            );
+        });
     }
 
     // Header '+' new tab button
@@ -3760,12 +4291,12 @@ pub fn build_main_window(
         btn_tongue_fit.connect_clicked(move |_| f());
     }
 
-    // ---- File Dialogs: Save Editable Project (.ora via Ctrl+S) & Pro Export Dialog (Ctrl+Shift+E) ----
+    // ---- File Dialogs: Save Editable Project (.ora via Ctrl+S) & Export Popover Card (Ctrl+Shift+E, DESIGN.md §9) ----
     let show_save_as = {
         let win_c = window.clone();
         let get_t = active_tab.clone();
         let sy_c = call_sync.clone();
-        let to_c = toast_overlay.clone();
+        let notice_c = show_tongue_notice.clone();
         Rc::new(move || {
             let Some((st_rc, cv, _)) = get_t() else {
                 return;
@@ -3799,7 +4330,7 @@ pub fn build_main_window(
             dlg.set_filters(Some(&filters));
 
             let sy_cb = sy_c.clone();
-            let to_cb = to_c.clone();
+            let notice_cb = notice_c.clone();
             dlg.save(Some(&win_c), gio::Cancellable::NONE, move |res| {
                 if let Ok(file) = res {
                     if let Some(mut path) = file.path() {
@@ -3812,13 +4343,13 @@ pub fn build_main_window(
                             Ok(()) => {
                                 st.invalidate();
                                 drop(st);
-                                to_cb.add_toast(adw::Toast::new(tr(StrKey::SavedOk)));
+                                notice_cb(tr(StrKey::SavedOk), false, false);
                                 cv.queue_draw();
                                 sy_cb();
                             }
                             Err(e) => {
                                 drop(st);
-                                to_cb.add_toast(adw::Toast::new(&format!("{}: {e}", tr(StrKey::ErrorTitle))));
+                                notice_cb(&format!("{}: {e}", tr(StrKey::ErrorTitle)), false, true);
                             }
                         }
                     }
@@ -3827,14 +4358,255 @@ pub fn build_main_window(
         })
     };
 
+    // Export Popover Card dropping from Export button (DESIGN.md §9 & 11-export.png)
+    let export_popover = Popover::new();
+    export_popover.set_parent(&btn_export);
+    let exp_box = GtkBox::new(Orientation::Vertical, 10);
+    exp_box.add_css_class("sadeem-export-card");
+
+    let lbl_exp_hdr = Label::new(Some(tr(StrKey::ExportImage)));
+    lbl_exp_hdr.set_xalign(0.0);
+    lbl_exp_hdr.add_css_class("heading");
+    exp_box.append(&lbl_exp_hdr);
+
+    const EXP_FORMATS: &[(&str, &str)] = &[
+        ("PNG", "png"),
+        ("JPG", "jpg"),
+        ("WebP", "webp"),
+        ("ORA", "ora"),
+        ("SVG", "svg"),
+        ("PDF", "pdf"),
+        ("TIFF", "tiff"),
+        ("BMP", "bmp"),
+        ("GIF", "gif"),
+        ("ICO", "ico"),
+    ];
+    let exp_selected_idx = Rc::new(std::cell::Cell::new(0usize));
+    let exp_orig_dims = Rc::new(std::cell::Cell::new((1280u32, 720u32)));
+    let exp_ar_guard = Rc::new(std::cell::Cell::new(false));
+
+    // Primary 3×2 format grid (PNG, JPG, WebP, ORA, SVG, PDF)
+    let fmt_grid = Grid::new();
+    fmt_grid.set_row_spacing(6);
+    fmt_grid.set_column_spacing(6);
+    fmt_grid.set_column_homogeneous(true);
+    let mut fmt_tile_btns: Vec<Button> = Vec::with_capacity(EXP_FORMATS.len());
+    for (idx, &(label, _)) in EXP_FORMATS.iter().take(6).enumerate() {
+        let b = Button::with_label(label);
+        b.add_css_class("sadeem-format-tile");
+        if idx == 0 {
+            b.add_css_class("sadeem-format-tile-active");
+        }
+        fmt_grid.attach(&b, (idx % 3) as i32, (idx / 3) as i32, 1, 1);
+        fmt_tile_btns.push(b);
+    }
+    exp_box.append(&fmt_grid);
+
+    // Compact secondary formats row (TIFF, BMP, GIF, ICO) so zero legacy export formats are lost
+    let fmt_extra_row = GtkBox::new(Orientation::Horizontal, 4);
+    fmt_extra_row.set_homogeneous(true);
+    for &(label, _) in EXP_FORMATS.iter().skip(6) {
+        let b = Button::with_label(label);
+        b.add_css_class("sadeem-format-tile");
+        fmt_extra_row.append(&b);
+        fmt_tile_btns.push(b);
+    }
+    exp_box.append(&fmt_extra_row);
+
+    let lbl_exp_note = Label::new(Some(tr(StrKey::FormatNotePng)));
+    lbl_exp_note.set_xalign(0.0);
+    lbl_exp_note.set_wrap(true);
+    lbl_exp_note.add_css_class("sadeem-dim-text");
+    exp_box.append(&lbl_exp_note);
+
+    // Quality ValueBar (shown for JPG, WebP, PDF)
+    let vb_exp_quality = ValueBar::new(tr(StrKey::ExportQuality), 10.0, 100.0, 1.0, 92.0, 0, "%");
+    vb_exp_quality.root.set_visible(false);
+    exp_box.append(&vb_exp_quality.root);
+
+    // Scale preset segmented buttons + custom W × H with Keep Aspect
+    let (exp_scale_box, exp_scale_btns) = make_seg(&["50%", "75%", "100%", "150%", "200%"]);
+    exp_scale_box.set_homogeneous(true);
+    exp_scale_btns[2].set_active(true);
+    for b in &exp_scale_btns {
+        b.set_hexpand(true);
+    }
+    exp_box.append(&exp_scale_box);
+
+    let dims_edit_row = GtkBox::new(Orientation::Horizontal, 6);
+    let sp_exp_w = SpinButton::with_range(1.0, 16384.0, 1.0);
+    sp_exp_w.set_value(1280.0);
+    sp_exp_w.set_hexpand(true);
+    let lbl_x = Label::new(Some("×"));
+    lbl_x.add_css_class("sadeem-dim-text");
+    let sp_exp_h = SpinButton::with_range(1.0, 16384.0, 1.0);
+    sp_exp_h.set_value(720.0);
+    sp_exp_h.set_hexpand(true);
+    dims_edit_row.append(&sp_exp_w);
+    dims_edit_row.append(&lbl_x);
+    dims_edit_row.append(&sp_exp_h);
+    exp_box.append(&dims_edit_row);
+
+    let exp_meta_row = GtkBox::new(Orientation::Horizontal, 8);
+    let chk_exp_ar = CheckButton::with_label(tr(StrKey::KeepAspect));
+    chk_exp_ar.set_active(true);
+    chk_exp_ar.set_hexpand(true);
+    let lbl_exp_dims = Label::new(Some("1280 × 720 px"));
+    lbl_exp_dims.add_css_class("sadeem-dim-text");
+    lbl_exp_dims.add_css_class("sadeem-tabular");
+    lbl_exp_dims.set_direction(gtk4::TextDirection::Ltr);
+    exp_meta_row.append(&chk_exp_ar);
+    exp_meta_row.append(&lbl_exp_dims);
+    exp_box.append(&exp_meta_row);
+
+    let btn_do_export = Button::with_label(&format!("{} PNG", tr(StrKey::Export)));
+    btn_do_export.add_css_class("sadeem-primary-btn");
+    btn_do_export.set_hexpand(true);
+    exp_box.append(&btn_do_export);
+
+    export_popover.set_child(Some(&exp_box));
+
+    let fmt_btns_rc = Rc::new(fmt_tile_btns);
+    let refresh_export_ui: Rc<dyn Fn()> = {
+        let sel_i = exp_selected_idx.clone();
+        let btns = fmt_btns_rc.clone();
+        let note_l = lbl_exp_note.clone();
+        let vb_q = vb_exp_quality.root.clone();
+        let cta = btn_do_export.clone();
+        let sp_w = sp_exp_w.clone();
+        let sp_h = sp_exp_h.clone();
+        let l_dims = lbl_exp_dims.clone();
+        let sc_box = exp_scale_box.clone();
+        let d_row = dims_edit_row.clone();
+        let chk_ar = chk_exp_ar.clone();
+        Rc::new(move || {
+            let idx = sel_i.get().min(EXP_FORMATS.len() - 1);
+            for (i, b) in btns.iter().enumerate() {
+                if i == idx {
+                    b.add_css_class("sadeem-format-tile-active");
+                } else {
+                    b.remove_css_class("sadeem-format-tile-active");
+                }
+            }
+            let (label, ext) = EXP_FORMATS[idx];
+            let note = match ext {
+                "png" => tr(StrKey::FormatNotePng),
+                "jpg" => tr(StrKey::FormatNoteJpg),
+                "webp" => tr(StrKey::FormatNoteWebp),
+                "ora" => tr(StrKey::FormatNoteOra),
+                "svg" => tr(StrKey::FormatNoteSvg),
+                "pdf" => tr(StrKey::FormatNotePdf),
+                "tiff" => "TIFF — Lossless print format",
+                "bmp" => "BMP — Uncompressed bitmap",
+                "gif" => "GIF — Indexed 256-color graphic",
+                _ => "ICO — Application / favicon icon",
+            };
+            note_l.set_text(note);
+            vb_q.set_visible(matches!(ext, "jpg" | "webp" | "pdf"));
+            let is_ora = ext == "ora";
+            sc_box.set_visible(!is_ora);
+            d_row.set_visible(!is_ora);
+            chk_ar.set_visible(!is_ora);
+            l_dims.set_text(&format!(
+                "{} × {} px",
+                sp_w.value().round() as u32,
+                sp_h.value().round() as u32
+            ));
+            cta.set_label(&format!("{} {label}", tr(StrKey::Export)));
+        })
+    };
+
+    for (idx, b) in fmt_btns_rc.iter().enumerate() {
+        let sel_i = exp_selected_idx.clone();
+        let ref_e = refresh_export_ui.clone();
+        b.connect_clicked(move |_| {
+            sel_i.set(idx);
+            ref_e();
+        });
+    }
+
+    for (si, mult) in [0.5_f64, 0.75, 1.0, 1.5, 2.0].iter().copied().enumerate() {
+        let dims_c = exp_orig_dims.clone();
+        let guard_c = exp_ar_guard.clone();
+        let sw = sp_exp_w.clone();
+        let sh = sp_exp_h.clone();
+        let ref_e = refresh_export_ui.clone();
+        exp_scale_btns[si].connect_toggled(move |b| {
+            if !b.is_active() {
+                return;
+            }
+            let (ow, oh) = dims_c.get();
+            guard_c.set(true);
+            sw.set_value((ow as f64 * mult).round().max(1.0));
+            sh.set_value((oh as f64 * mult).round().max(1.0));
+            guard_c.set(false);
+            ref_e();
+        });
+    }
+    {
+        let dims_c = exp_orig_dims.clone();
+        let guard_c = exp_ar_guard.clone();
+        let sh = sp_exp_h.clone();
+        let chk = chk_exp_ar.clone();
+        let ref_e = refresh_export_ui.clone();
+        sp_exp_w.connect_value_changed(move |w| {
+            if guard_c.get() {
+                return;
+            }
+            if chk.is_active() {
+                let (ow, oh) = dims_c.get();
+                let ratio = ow as f64 / oh.max(1) as f64;
+                guard_c.set(true);
+                sh.set_value((w.value() / ratio).round().max(1.0));
+                guard_c.set(false);
+            }
+            ref_e();
+        });
+    }
+    {
+        let dims_c = exp_orig_dims.clone();
+        let guard_c = exp_ar_guard.clone();
+        let sw = sp_exp_w.clone();
+        let chk = chk_exp_ar.clone();
+        let ref_e = refresh_export_ui.clone();
+        sp_exp_h.connect_value_changed(move |h| {
+            if guard_c.get() {
+                return;
+            }
+            if chk.is_active() {
+                let (ow, oh) = dims_c.get();
+                let ratio = ow as f64 / oh.max(1) as f64;
+                guard_c.set(true);
+                sw.set_value((h.value() * ratio).round().max(1.0));
+                guard_c.set(false);
+            }
+            ref_e();
+        });
+    }
+
     let open_export_dialog = {
-        let win_c = window.clone();
-        let to_c = toast_overlay.clone();
         let get_t = active_tab.clone();
-        let sy_c = call_sync.clone();
+        let pop = export_popover.clone();
+        let dims_c = exp_orig_dims.clone();
+        let guard_c = exp_ar_guard.clone();
+        let sw = sp_exp_w.clone();
+        let sh = sp_exp_h.clone();
+        let b100 = exp_scale_btns[2].clone();
+        let ref_e = refresh_export_ui.clone();
         Rc::new(move || {
             if let Some((st_rc, _, _)) = get_t() {
-                show_export_dialog(&win_c, &to_c, st_rc, sy_c.clone());
+                let (ow, oh) = {
+                    let st = st_rc.borrow();
+                    (st.doc.width, st.doc.height)
+                };
+                dims_c.set((ow, oh));
+                guard_c.set(true);
+                sw.set_value(ow as f64);
+                sh.set_value(oh as f64);
+                b100.set_active(true);
+                guard_c.set(false);
+                ref_e();
+                pop.popup();
             }
         })
     };
@@ -3842,11 +4614,92 @@ pub fn build_main_window(
         let f = open_export_dialog.clone();
         btn_export.connect_clicked(move |_| f());
     }
+    {
+        let get_t = active_tab.clone();
+        let win_c = window.clone();
+        let pop = export_popover.clone();
+        let sel_i = exp_selected_idx.clone();
+        let vb_q = vb_exp_quality.clone();
+        let sw = sp_exp_w.clone();
+        let sh = sp_exp_h.clone();
+        let notice_c = show_tongue_notice.clone();
+        let sy_c = call_sync.clone();
+        btn_do_export.connect_clicked(move |_| {
+            let Some((st_rc, _, _)) = get_t() else {
+                return;
+            };
+            pop.popdown();
+            let (_, ext) = EXP_FORMATS[sel_i.get().min(EXP_FORMATS.len() - 1)];
+            let ext_s = ext.to_string();
+            let q = vb_q.value().round().clamp(10.0, 100.0) as u8;
+            let tw = sw.value().round().max(1.0) as u32;
+            let th = sh.value().round().max(1.0) as u32;
+
+            let (comp, base_stem) = {
+                let mut st = st_rc.borrow_mut();
+                st.commit_active_text(tr(StrKey::TextLayerPrefix));
+                st.doc.commit_overlays();
+                let c = st.doc.composite();
+                let stem = st
+                    .doc
+                    .file_path
+                    .as_ref()
+                    .and_then(|p| p.file_stem())
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("sadeem-artwork")
+                    .to_string();
+                (c, stem)
+            };
+
+            let fd = FileDialog::builder()
+                .title(tr(StrKey::ExportImage))
+                .initial_name(&format!("{base_stem}.{ext_s}"))
+                .build();
+            let filters = gio::ListStore::new::<FileFilter>();
+            let f = FileFilter::new();
+            f.set_name(Some(&format!("*.{ext_s}")));
+            f.add_pattern(&format!("*.{ext_s}"));
+            filters.append(&f);
+            fd.set_filters(Some(&filters));
+
+            let notice_s = notice_c.clone();
+            let sy_s = sy_c.clone();
+            fd.save(Some(&win_c), gio::Cancellable::NONE, move |res| {
+                if let Ok(file) = res {
+                    if let Some(mut path) = file.path() {
+                        if path.extension().is_none() {
+                            path.set_extension(&ext_s);
+                        }
+                        let save_res = if ext_s == "ora" {
+                            st_rc.borrow_mut().doc.save_file(&path)
+                        } else {
+                            let buf = if tw == comp.width && th == comp.height {
+                                comp.clone()
+                            } else {
+                                comp.scale(tw, th, ResizeFilter::Bilinear)
+                            };
+                            buf.encode_format(&ext_s, q)
+                                .and_then(|bytes| std::fs::write(&path, bytes).map_err(|e| e.to_string()))
+                        };
+                        match save_res {
+                            Ok(()) => {
+                                notice_s(tr(StrKey::SavedOk), false, false);
+                                sy_s();
+                            }
+                            Err(e) => {
+                                notice_s(&format!("{}: {e}", tr(StrKey::ErrorTitle)), false, true);
+                            }
+                        }
+                    }
+                }
+            });
+        });
+    }
 
     let do_save = {
         let get_t = active_tab.clone();
         let sy_c = call_sync.clone();
-        let to_c = toast_overlay.clone();
+        let notice_c = show_tongue_notice.clone();
         let save_as = show_save_as.clone();
         Rc::new(move || {
             let Some((st_rc, cv, _)) = get_t() else {
@@ -3868,13 +4721,13 @@ pub fn build_main_window(
                     Ok(()) => {
                         st.invalidate();
                         drop(st);
-                        to_c.add_toast(adw::Toast::new(tr(StrKey::SavedOk)));
+                        notice_c(tr(StrKey::SavedOk), false, false);
                         cv.queue_draw();
                         sy_c();
                     }
                     Err(e) => {
                         drop(st);
-                        to_c.add_toast(adw::Toast::new(&format!("{}: {e}", tr(StrKey::ErrorTitle))));
+                        notice_c(&format!("{}: {e}", tr(StrKey::ErrorTitle)), false, true);
                     }
                 }
             } else {
@@ -3948,6 +4801,7 @@ pub fn build_main_window(
                 .title(tr(StrKey::NewCanvas))
                 .content_width(340)
                 .build();
+            dlg.add_css_class("sadeem-dialog");
             let content = GtkBox::new(Orientation::Vertical, 12);
             content.set_margin_top(16);
             content.set_margin_bottom(16);
