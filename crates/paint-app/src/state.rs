@@ -159,7 +159,7 @@ impl AppState {
             pan_x: 0.0,
             pan_y: 0.0,
             user_panned_or_zoomed: false,
-            show_rulers: true,
+            show_rulers: false,
             show_grid: false,
             cursor_doc_pos: None,
             shift_held: false,

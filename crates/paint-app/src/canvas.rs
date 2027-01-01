@@ -161,9 +161,9 @@ pub fn build_canvas_widget(state: Rc<RefCell<AppState>>, cbs: Rc<CanvasCallbacks
     // Draw callback
     {
         let st_rc = state.clone();
-        area.set_draw_func(move |_da, cr, w, h| {
+        area.set_draw_func(move |da, cr, w, h| {
             let mut st = st_rc.borrow_mut();
-            draw_viewport(cr, &mut st, w as f64, h as f64);
+            draw_viewport(cr, &da.color(), &mut st, w as f64, h as f64);
         });
     }
 
@@ -1001,7 +1001,7 @@ pub fn build_canvas_widget(state: Rc<RefCell<AppState>>, cbs: Rc<CanvasCallbacks
     area
 }
 
-fn draw_viewport(cr: &Context, st: &mut AppState, vw: f64, vh: f64) {
+fn draw_viewport(cr: &Context, fg_col: &gdk::RGBA, st: &mut AppState, vw: f64, vh: f64) {
     let (ox, oy) = canvas_origin(st, vw, vh);
     let cw = st.doc.width as f64 * st.zoom;
     let ch = st.doc.height as f64 * st.zoom;
@@ -1291,7 +1291,7 @@ fn draw_viewport(cr: &Context, st: &mut AppState, vw: f64, vh: f64) {
     }
 
     if st.show_rulers {
-        draw_rulers(cr, vw, vh, ox, oy, zoom, st.cursor_doc_pos);
+        draw_rulers(cr, fg_col, vw, vh, ox, oy, zoom, st.cursor_doc_pos);
     }
 }
 
@@ -1350,6 +1350,7 @@ fn draw_accent_dashed_box(cr: &Context, x: f64, y: f64, w: f64, h: f64) {
 
 fn draw_rulers(
     cr: &Context,
+    fg_col: &gdk::RGBA,
     vw: f64,
     vh: f64,
     ox: f64,
@@ -1358,7 +1359,14 @@ fn draw_rulers(
     cursor: Option<(i32, i32)>,
 ) {
     let rt = RULER_THICKNESS;
-    cr.set_source_rgba(0.16, 0.17, 0.20, 0.86);
+    // Derive ruler surface & tick tones dynamically from CSS widget foreground color (`--sadeem-tx`)
+    let fg_r = fg_col.red() as f64;
+    let fg_g = fg_col.green() as f64;
+    let fg_b = fg_col.blue() as f64;
+    let bg_r = 1.0 - fg_r;
+    let bg_g = 1.0 - fg_g;
+    let bg_b = 1.0 - fg_b;
+    cr.set_source_rgba(bg_r, bg_g, bg_b, 0.84);
     cr.rectangle(0.0, 0.0, vw, rt);
     cr.rectangle(0.0, rt, rt, (vh - rt).max(0.0));
     let _ = cr.fill();
@@ -1374,7 +1382,7 @@ fn draw_rulers(
     };
     let minor = major / 5.0;
 
-    cr.set_source_rgba(0.85, 0.87, 0.90, 0.85);
+    cr.set_source_rgba(fg_r, fg_g, fg_b, 0.78);
     cr.set_line_width(1.0);
     cr.set_font_size(9.5);
 

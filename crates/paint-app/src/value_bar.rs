@@ -56,7 +56,9 @@ impl ValueBar {
         root.add_css_class("sadeem-value-bar");
         root.set_focusable(true);
         root.set_can_focus(true);
-        root.set_size_request(100, 28);
+        root.set_vexpand(false);
+        root.set_valign(Align::Center);
+        root.set_size_request(96, 28);
         root.set_overflow(gtk4::Overflow::Hidden);
         root.set_accessible_role(AccessibleRole::Slider);
         root.update_property(&[
@@ -70,7 +72,7 @@ impl ValueBar {
         let fill_da = DrawingArea::new();
         fill_da.add_css_class("sadeem-value-bar-fill-color");
         fill_da.set_hexpand(true);
-        fill_da.set_vexpand(true);
+        fill_da.set_vexpand(false);
         fill_da.set_content_height(28);
         {
             let val_c = value.clone();

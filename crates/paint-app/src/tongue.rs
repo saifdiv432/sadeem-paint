@@ -127,7 +127,7 @@ impl Tongue {
 
         root.add_overlay(&mode_stack);
 
-        Self {
+        let this = Self {
             root,
             bg_da,
             mode_stack,
@@ -136,7 +136,38 @@ impl Tongue {
             done_box,
             anim_width: Rc::new(Cell::new(360.0)),
             active_anim: Rc::new(RefCell::new(None)),
+        };
+
+        // Size the Tongue accurately on initial map so the first tool's shoulders fit immediately
+        {
+            let t_map = this.clone();
+            this.root.connect_map(move |_| {
+                t_map.sync_width_immediate();
+            });
         }
+
+        this
+    }
+
+    /// Snap Tongue background width immediately to match current content (used on initial map).
+    pub fn sync_width_immediate(&self) {
+        let (_, nat_w, _, _) = self.mode_stack.measure(Orientation::Horizontal, -1);
+        let max_avail = self
+            .root
+            .parent()
+            .and_then(|p| {
+                let pw = p.width();
+                if pw > 240 {
+                    Some((pw as f64 - 116.0).max(200.0))
+                } else {
+                    None
+                }
+            })
+            .unwrap_or(860.0);
+        let target_w = ((nat_w as f64) + SHOULDER_R * 2.0 + 36.0).clamp(180.0, max_avail.min(860.0));
+        self.anim_width.set(target_w);
+        self.bg_da.set_content_width(target_w.round() as i32);
+        self.bg_da.queue_draw();
     }
 
     pub fn add_tool_page(&self, name: &str, widget: &impl IsA<Widget>) {
@@ -171,7 +202,19 @@ impl Tongue {
             .set_transition_duration(if animations_enabled { 160 } else { 0 });
 
         let (_, nat_w, _, _) = self.mode_stack.measure(Orientation::Horizontal, -1);
-        let target_w = ((nat_w as f64) + SHOULDER_R * 2.0 + 28.0).clamp(180.0, 860.0);
+        let max_avail = self
+            .root
+            .parent()
+            .and_then(|p| {
+                let pw = p.width();
+                if pw > 240 {
+                    Some((pw as f64 - 116.0).max(200.0))
+                } else {
+                    None
+                }
+            })
+            .unwrap_or(860.0);
+        let target_w = ((nat_w as f64) + SHOULDER_R * 2.0 + 36.0).clamp(180.0, max_avail.min(860.0));
 
         if let Some(prev) = self.active_anim.borrow_mut().take() {
             prev.skip();

@@ -9,7 +9,7 @@ use crate::dialogs::{
 };
 use crate::i18n::{is_rtl, tr, StrKey};
 use crate::icons::{
-    self, shape_preview_svg, svg_icon, ICON_ADJUSTMENT, ICON_AI_STUDIO, ICON_BLUR_DROP, ICON_BRUSH,
+    self, shape_icon_widget, ICON_ADJUSTMENT, ICON_AI_STUDIO, ICON_BLUR_DROP, ICON_BRUSH,
     ICON_CROP, ICON_ERASER, ICON_EYEDROPPER, ICON_FILL, ICON_FX, ICON_GRADIENT,
     ICON_MAGIC_ERASER, ICON_MAGIC_WAND, ICON_MASK, ICON_MOVE, ICON_SELECT_LASSO,
     ICON_SELECT_RECT, ICON_SHAPES, ICON_SMART_SELECT, ICON_STEP_STAMP, ICON_TEXT,
@@ -225,7 +225,7 @@ pub fn build_main_window(
         .default_width(1366)
         .default_height(768)
         .build();
-    window.set_size_request(560, 480);
+    window.set_size_request(640, 480);
     crate::theme::bind_theme_classes(&window);
 
     let toast_overlay = adw::ToastOverlay::new();
@@ -234,6 +234,7 @@ pub fn build_main_window(
     // ---- Single-Row Header Bar (48px, DESIGN.md §4) ----
     let header = adw::HeaderBar::new();
     header.add_css_class("sadeem-header");
+    header.set_centering_policy(adw::CenteringPolicy::Loose);
 
     // Menus: File, Edit, Image, Layer, Select, Filters, View
     let sub_file = gio::Menu::new();
@@ -339,9 +340,11 @@ pub fn build_main_window(
     let tab_strip_scroll = ScrolledWindow::builder()
         .hscrollbar_policy(PolicyType::Automatic)
         .vscrollbar_policy(PolicyType::Never)
-        .propagate_natural_width(true)
+        .propagate_natural_width(false)
         .propagate_natural_height(true)
-        .max_content_width(420)
+        .min_content_width(136)
+        .max_content_width(360)
+        .hexpand(true)
         .child(&tab_strip)
         .build();
     let btn_header_new_tab = Button::from_icon_name("list-add-symbolic");
@@ -362,8 +365,9 @@ pub fn build_main_window(
     let ai_hdr_inner = GtkBox::new(Orientation::Horizontal, 6);
     let ai_hdr_ic = Image::from_icon_name(ICON_AI_STUDIO);
     ai_hdr_ic.add_css_class("sadeem-accent-icon");
+    let ai_hdr_lbl = Label::new(Some(tr(StrKey::AiStudioMenu)));
     ai_hdr_inner.append(&ai_hdr_ic);
-    ai_hdr_inner.append(&Label::new(Some(tr(StrKey::AiStudioMenu))));
+    ai_hdr_inner.append(&ai_hdr_lbl);
     let btn_ai_header = Button::new();
     btn_ai_header.set_child(Some(&ai_hdr_inner));
     btn_ai_header.add_css_class("sadeem-secondary-btn");
@@ -641,7 +645,7 @@ pub fn build_main_window(
     let mut shape_tile_btns: Vec<(ShapeKind, Button)> = Vec::new();
     for (i, &sk) in ShapeKind::ALL.iter().enumerate() {
         let b = Button::new();
-        b.set_child(Some(&svg_icon(shape_preview_svg(sk), 18)));
+        b.set_child(Some(&shape_icon_widget(sk, 18)));
         b.set_tooltip_text(Some(shape_name(sk)));
         b.add_css_class("flat");
         b.add_css_class("sadeem-shape-tile");
@@ -1098,11 +1102,16 @@ pub fn build_main_window(
 
     // Row 1: Blend mode dropdown + Layer Opacity ValueBar
     let blend_op_row = GtkBox::new(Orientation::Horizontal, 6);
+    blend_op_row.set_vexpand(false);
+    blend_op_row.set_valign(Align::Start);
     let blend_labels: Vec<&str> = BlendMode::ALL.iter().map(|&m| blend_name(m)).collect();
     let blend_dd = DropDown::new(Some(StringList::new(&blend_labels)), gtk4::Expression::NONE);
-    blend_dd.set_size_request(92, -1);
+    blend_dd.set_size_request(92, 28);
+    blend_dd.set_valign(Align::Center);
     let vb_layer_op = ValueBar::new(tr(StrKey::LayerOpacity), 0.0, 100.0, 1.0, 100.0, 0, "%");
     vb_layer_op.root.set_hexpand(true);
+    vb_layer_op.root.set_vexpand(false);
+    vb_layer_op.root.set_valign(Align::Center);
     blend_op_row.append(&blend_dd);
     blend_op_row.append(&vb_layer_op.root);
     layers_tab_box.append(&blend_op_row);
@@ -1121,7 +1130,7 @@ pub fn build_main_window(
         .hscrollbar_policy(PolicyType::Never)
         .vscrollbar_policy(PolicyType::Automatic)
         .propagate_natural_width(false)
-        .min_content_height(132)
+        .min_content_height(84)
         .vexpand(true)
         .child(&layers_list_box)
         .build();
@@ -1287,7 +1296,7 @@ pub fn build_main_window(
         .hscrollbar_policy(PolicyType::Never)
         .vscrollbar_policy(PolicyType::Automatic)
         .propagate_natural_width(false)
-        .min_content_height(180)
+        .min_content_height(96)
         .vexpand(true)
         .child(&props_stack)
         .build();
@@ -1562,9 +1571,9 @@ pub fn build_main_window(
         .hscrollbar_policy(PolicyType::Never)
         .vscrollbar_policy(PolicyType::Automatic)
         .propagate_natural_width(true)
-        .propagate_natural_height(true)
+        .propagate_natural_height(false)
         .halign(Align::Start)
-        .valign(Align::Start)
+        .valign(Align::Fill)
         .margin_start(8)
         .margin_top(8)
         .margin_bottom(8)
@@ -1628,17 +1637,9 @@ pub fn build_main_window(
     status_capsule.append(&btn_zoom_fit);
     canvas_overlay.add_overlay(&status_capsule);
 
-    // Zero-timer native AdwBreakpoints (< 900px compact menu, < 1100px collapsed overlay inspector)
+    // Zero-timer native AdwBreakpoints (Libadwaita applies the LAST matching breakpoint, so widest first!)
     {
-        let bp_900 = adw::Breakpoint::new(adw::BreakpointCondition::new_length(
-            adw::BreakpointConditionLengthType::MaxWidth,
-            900.0,
-            adw::LengthUnit::Px,
-        ));
-        bp_900.add_setter(&inline_menus_box, "visible", Some(&false.to_value()));
-        bp_900.add_setter(&compact_menu_btn, "visible", Some(&true.to_value()));
-        window.add_breakpoint(bp_900);
-
+        // <= 1100px: collapse Inspector into overlay drawer
         let bp_1100 = adw::Breakpoint::new(adw::BreakpointCondition::new_length(
             adw::BreakpointConditionLengthType::MaxWidth,
             1100.0,
@@ -1646,6 +1647,21 @@ pub fn build_main_window(
         ));
         bp_1100.add_setter(&split_view, "collapsed", Some(&true.to_value()));
         window.add_breakpoint(bp_1100);
+
+        // <= 900px: ALSO collapse 7 inline menus into single menu button + hide AI label + compact tab strip
+        let bp_900 = adw::Breakpoint::new(adw::BreakpointCondition::new_length(
+            adw::BreakpointConditionLengthType::MaxWidth,
+            900.0,
+            adw::LengthUnit::Px,
+        ));
+        bp_900.add_setter(&split_view, "collapsed", Some(&true.to_value()));
+        bp_900.add_setter(&inline_menus_box, "visible", Some(&false.to_value()));
+        bp_900.add_setter(&compact_menu_btn, "visible", Some(&true.to_value()));
+        bp_900.add_setter(&ai_hdr_lbl, "visible", Some(&false.to_value()));
+        bp_900.add_setter(&app_icon, "visible", Some(&false.to_value()));
+        bp_900.add_setter(&tab_strip_scroll, "min-content-width", Some(&44i32.to_value()));
+        bp_900.add_setter(&lbl_cursor, "visible", Some(&false.to_value()));
+        window.add_breakpoint(bp_900);
     }
 
     toast_overlay.set_child(Some(&root_box));

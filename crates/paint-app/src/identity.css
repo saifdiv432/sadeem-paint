@@ -339,7 +339,6 @@ headerbar.sadeem-header menubutton > button:checked {
     color: var(--sadeem-tx);
     border-radius: 10px;
     min-height: 28px;
-    overflow: hidden;
 }
 .sadeem-value-bar:hover {
     background-color: var(--sadeem-hover);
@@ -455,7 +454,18 @@ headerbar.sadeem-header menubutton > button:checked {
     background-color: var(--sadeem-hover);
 }
 
-/* ---- Popovers & Menus (s1, 18px radius, crisp hairline) ---- */
+/* ---- Popovers & Menus (s1, 18px radius, crisp hairline, 260ms ease-out-quint / 180ms ease-in) ---- */
+@keyframes sadeem-pop-in {
+    from {
+        opacity: 0;
+        transform: scale(0.88);
+    }
+    to {
+        opacity: 1;
+        transform: scale(1);
+    }
+}
+
 window.sadeem-paint-window popover > contents {
     background-color: var(--sadeem-s1);
     color: var(--sadeem-tx);
@@ -463,6 +473,14 @@ window.sadeem-paint-window popover > contents {
     border-radius: 18px;
     padding: 8px;
     box-shadow: 0 20px 48px var(--sadeem-shadow);
+    animation: sadeem-pop-in 260ms cubic-bezier(0.22, 1, 0.36, 1);
+    transition: opacity 180ms ease-in, transform 180ms ease-in;
+}
+
+window.sadeem-no-motion *,
+window.sadeem-no-motion popover > contents {
+    animation-duration: 0ms;
+    transition-duration: 0ms;
 }
 .sadeem-export-card {
     min-width: 296px;
@@ -523,32 +541,11 @@ window.sadeem-paint-window popover > contents {
     border-radius: 8px;
 }
 
-/* ---- Legacy Context Bar (kept temporarily during C1, replaced by Tongue in C2) ---- */
-.sadeem-context-bar {
-    background-color: var(--sadeem-s1);
-    color: var(--sadeem-tx);
-    border-bottom: 1px solid var(--sadeem-ln);
-    padding: 5px 10px;
-}
-.sadeem-bottom-dock {
-    background-color: var(--sadeem-s1);
-    color: var(--sadeem-tx);
-    border: 1px solid var(--sadeem-ln);
-    border-radius: 14px;
-    padding: 6px 12px;
-    box-shadow: 0 12px 28px var(--sadeem-shadow);
-}
-.sadeem-ai-overlay-pill {
-    background-color: var(--sadeem-s1);
-    color: var(--sadeem-tx);
-    border: 1px solid var(--sadeem-ln);
-    border-radius: 18px;
-    padding: 10px 20px;
-    box-shadow: 0 14px 32px var(--sadeem-shadow);
-}
-
 /* ---- Dialogs (Section 16: radius 18, fields 10, 1 primary button) ---- */
 dialog.sadeem-dialog,
+.sadeem-dialog {
+    border-radius: 18px;
+}
 .sadeem-dialog entry,
 .sadeem-dialog spinbutton,
 window.sadeem-paint-window entry,
