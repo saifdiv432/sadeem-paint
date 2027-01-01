@@ -758,94 +758,238 @@ pub fn build_main_window(
     tongue.done_box.append(&btn_done_undo);
     tongue.done_box.append(&btn_done_close);
 
-    // ---- Main Workspace: Tool Rail | AdwOverlaySplitView(TabView + Layers Sidebar) ----
+    // ---- Main Workspace: AdwOverlaySplitView(CanvasOverlay[Canvas + Tongue + Floating Tool Rail + Status Capsule] + Inspector) ----
     let workspace = GtkBox::new(Orientation::Horizontal, 0);
     workspace.set_vexpand(true);
 
-    // Start Tool Rail with 14 Custom Crisp Symbolic SVG Icons!
-    let tool_rail = GtkBox::new(Orientation::Vertical, 6);
+    // Helper returning (icon_name, label, shortcut) for any Tool
+    let tool_meta = |t: Tool| -> (&'static str, &'static str, &'static str) {
+        match t {
+            Tool::Move => (ICON_MOVE, tr(StrKey::ToolMove), "V"),
+            Tool::Crop => (ICON_CROP, tr(StrKey::ToolCrop), "C"),
+            Tool::SelectRect => (ICON_SELECT_RECT, tr(StrKey::ToolSelectRect), "M"),
+            Tool::SelectLasso => (ICON_SELECT_LASSO, tr(StrKey::ToolSelectLasso), "L"),
+            Tool::MagicWand => (ICON_MAGIC_WAND, tr(StrKey::ToolMagicWand), "W"),
+            Tool::SmartSelect => (ICON_SMART_SELECT, tr(StrKey::ToolSmartSelect), "Q"),
+            Tool::Brush => (ICON_BRUSH, tr(StrKey::ToolBrush), "B"),
+            Tool::Eraser => (ICON_ERASER, tr(StrKey::ToolEraser), "E"),
+            Tool::MagicEraser => (ICON_MAGIC_ERASER, tr(StrKey::ToolMagicEraser), "K"),
+            Tool::BlurBrush => (ICON_BLUR_DROP, tr(StrKey::ToolBlurBrush), "R"),
+            Tool::Fill => (ICON_FILL, tr(StrKey::ToolFill), "G"),
+            Tool::Gradient => (ICON_GRADIENT, tr(StrKey::ToolGradient), "G"),
+            Tool::Text => (ICON_TEXT, tr(StrKey::ToolText), "T"),
+            Tool::Shape => (ICON_SHAPES, tr(StrKey::ToolShape), "U"),
+            Tool::StepStamp => (ICON_STEP_STAMP, tr(StrKey::ToolStepStamp), "N"),
+            Tool::Eyedropper => (ICON_EYEDROPPER, tr(StrKey::ToolEyedropper), "I"),
+            Tool::Zoom => ("zoom-in-symbolic", tr(StrKey::ToolZoom), "Z"),
+        }
+    };
+
+    // Floating 11-slot Tool Rail Island (48px wide, 6px pad, 18px radius, DESIGN.md §6)
+    let tool_rail = GtkBox::new(Orientation::Vertical, 2);
     tool_rail.set_hexpand(false);
-    tool_rail.set_hexpand_set(true);
+    tool_rail.set_halign(Align::Start);
+    tool_rail.set_valign(Align::Start);
     tool_rail.add_css_class("sadeem-tool-rail");
 
-    let tool_grid = Grid::new();
-    tool_grid.set_row_spacing(4);
-    tool_grid.set_column_spacing(4);
+    struct RailSlot {
+        tools: &'static [Tool],
+        active_tool: Rc<std::cell::Cell<Tool>>,
+        btn: ToggleButton,
+        icon: Image,
+        popover: Option<Popover>,
+    }
 
-    // Perfectly symmetric 16-tool grid (8 balanced 2-column rows, ZERO dangling orphan button!)
-    // Zoom remains accessible via Z key, Ctrl+Scroll, Ctrl++/-, and the bottom zoom bar.
-    let tools_spec: &[(Tool, &str, StrKey)] = &[
-        (Tool::Move, ICON_MOVE, StrKey::ToolMove),
-        (Tool::SmartSelect, ICON_SMART_SELECT, StrKey::ToolSmartSelect),
-        (Tool::SelectRect, ICON_SELECT_RECT, StrKey::ToolSelectRect),
-        (Tool::SelectLasso, ICON_SELECT_LASSO, StrKey::ToolSelectLasso),
-        (Tool::MagicWand, ICON_MAGIC_WAND, StrKey::ToolMagicWand),
-        (Tool::Brush, ICON_BRUSH, StrKey::ToolBrush),
-        (Tool::Eraser, ICON_ERASER, StrKey::ToolEraser),
-        (Tool::MagicEraser, ICON_MAGIC_ERASER, StrKey::ToolMagicEraser),
-        (Tool::Fill, ICON_FILL, StrKey::ToolFill),
-        (Tool::Gradient, ICON_GRADIENT, StrKey::ToolGradient),
-        (Tool::Text, ICON_TEXT, StrKey::ToolText),
-        (Tool::Shape, ICON_SHAPES, StrKey::ToolShape),
-        (Tool::Eyedropper, ICON_EYEDROPPER, StrKey::ToolEyedropper),
-        (Tool::StepStamp, ICON_STEP_STAMP, StrKey::ToolStepStamp),
-        (Tool::BlurBrush, ICON_BLUR_DROP, StrKey::ToolBlurBrush),
-        (Tool::Crop, ICON_CROP, StrKey::ToolCrop),
+    let rail_groups: &[(&[Tool], bool)] = &[
+        (&[Tool::Move], false),
+        (&[Tool::Crop], false),
+        (&[Tool::SelectRect, Tool::SelectLasso, Tool::MagicWand, Tool::SmartSelect], true),
+        (&[Tool::Brush], true),
+        (&[Tool::Eraser, Tool::MagicEraser], false),
+        (&[Tool::BlurBrush], false),
+        (&[Tool::Fill, Tool::Gradient], true),
+        (&[Tool::Text], true),
+        (&[Tool::Shape], false),
+        (&[Tool::StepStamp], false),
+        (&[Tool::Eyedropper], true),
     ];
 
-    let mut tool_buttons: Vec<(Tool, ToggleButton)> = Vec::new();
+    let mut rail_slots: Vec<RailSlot> = Vec::with_capacity(rail_groups.len());
+    let mut sibling_menu_items: Vec<(Tool, Button, Popover)> = Vec::new();
     let mut group_head: Option<ToggleButton> = None;
-    for (idx, &(tool, icon_name, key)) in tools_spec.iter().enumerate() {
+
+    for &(tools, sep_before) in rail_groups {
+        if sep_before {
+            let sep = GtkBox::new(Orientation::Horizontal, 0);
+            sep.add_css_class("sadeem-rail-sep");
+            tool_rail.append(&sep);
+        }
+        let primary = tools[0];
+        let (ic_name, lbl, sc) = tool_meta(primary);
+        let tip = format!("{lbl} ({sc})");
         let tb = ToggleButton::new();
-        tb.set_icon_name(icon_name);
-        tb.set_tooltip_text(Some(tr(key)));
         tb.add_css_class("sadeem-tool-btn");
+        tb.set_tooltip_text(Some(&tip));
+        tb.update_property(&[gtk4::accessible::Property::Label(&tip)]);
         if let Some(ref head) = group_head {
             tb.set_group(Some(head));
         } else {
             group_head = Some(tb.clone());
         }
-        if tool == Tool::Move {
+        if primary == Tool::Move {
             tb.set_active(true);
         }
-        tool_grid.attach(&tb, (idx % 2) as i32, (idx / 2) as i32, 1, 1);
-        tool_buttons.push((tool, tb));
+
+        let ic = Image::from_icon_name(ic_name);
+        ic.set_pixel_size(19);
+        let has_siblings = tools.len() > 1;
+        if has_siblings {
+            let ov = Overlay::new();
+            ov.set_child(Some(&ic));
+            let tri = DrawingArea::new();
+            tri.set_content_width(36);
+            tri.set_content_height(36);
+            tri.set_can_target(false);
+            tri.set_draw_func(|da, cr, w, h| {
+                let col = da.color();
+                cr.set_source_rgba(
+                    col.red() as f64,
+                    col.green() as f64,
+                    col.blue() as f64,
+                    (col.alpha() as f64) * 0.60,
+                );
+                let is_rtl = da.direction() == gtk4::TextDirection::Rtl;
+                let s = 5.0;
+                let m = 4.0;
+                let hf = h as f64;
+                let wf = w as f64;
+                cr.new_path();
+                if is_rtl {
+                    cr.move_to(m, hf - m);
+                    cr.line_to(m + s, hf - m);
+                    cr.line_to(m, hf - m - s);
+                } else {
+                    cr.move_to(wf - m, hf - m);
+                    cr.line_to(wf - m - s, hf - m);
+                    cr.line_to(wf - m, hf - m - s);
+                }
+                cr.close_path();
+                let _ = cr.fill();
+            });
+            ov.add_overlay(&tri);
+            tb.set_child(Some(&ov));
+        } else {
+            tb.set_child(Some(&ic));
+        }
+
+        let popover = if has_siblings {
+            let pop = Popover::new();
+            pop.set_parent(&tb);
+            pop.set_position(if is_rtl() {
+                gtk4::PositionType::Left
+            } else {
+                gtk4::PositionType::Right
+            });
+            let pbox = GtkBox::new(Orientation::Vertical, 4);
+            for &sib in tools {
+                let (s_ic, s_lbl, s_sc) = tool_meta(sib);
+                let sb = Button::new();
+                sb.add_css_class("sadeem-ghost-btn");
+                let row = GtkBox::new(Orientation::Horizontal, 8);
+                let si = Image::from_icon_name(s_ic);
+                si.set_pixel_size(16);
+                let sl = Label::new(Some(s_lbl));
+                sl.set_hexpand(true);
+                sl.set_xalign(0.0);
+                let sk = Label::new(Some(s_sc));
+                sk.add_css_class("sadeem-muted-note");
+                row.append(&si);
+                row.append(&sl);
+                row.append(&sk);
+                sb.set_child(Some(&row));
+                pbox.append(&sb);
+                sibling_menu_items.push((sib, sb, pop.clone()));
+            }
+            pop.set_child(Some(&pbox));
+            Some(pop)
+        } else {
+            None
+        };
+
+        tool_rail.append(&tb);
+        rail_slots.push(RailSlot {
+            tools,
+            active_tool: Rc::new(std::cell::Cell::new(primary)),
+            btn: tb,
+            icon: ic,
+            popover,
+        });
     }
-    let tool_buttons_rc = Rc::new(tool_buttons);
-    tool_rail.append(&tool_grid);
-    tool_rail.append(&Separator::new(Orientation::Horizontal));
+    let rail_slots_rc = Rc::new(rail_slots);
 
-    // Color 1 / Color 2 + Swap + Compact 3-col Palette
-    let color_box = GtkBox::new(Orientation::Vertical, 4);
-    color_box.set_halign(Align::Center);
-    let cd1 = ColorDialog::new();
-    cd1.set_with_alpha(true);
-    let color1_btn = ColorDialogButton::new(Some(cd1));
-    color1_btn.set_rgba(&rgba_to_gdk(Rgba::BLACK));
-    color1_btn.set_tooltip_text(Some(tr(StrKey::Color1)));
-    color1_btn.add_css_class("sadeem-color-well-active");
+    // Bottom of Tool Rail: overlapping Foreground/Background color wells + Palette Popover + Swap
+    let rail_color_sep = GtkBox::new(Orientation::Horizontal, 0);
+    rail_color_sep.add_css_class("sadeem-rail-sep");
+    tool_rail.append(&rail_color_sep);
 
-    let cd2 = ColorDialog::new();
-    cd2.set_with_alpha(true);
-    let color2_btn = ColorDialogButton::new(Some(cd2));
-    color2_btn.set_rgba(&rgba_to_gdk(Rgba::WHITE));
-    color2_btn.set_tooltip_text(Some(tr(StrKey::Color2)));
+    let fg_color_cell = Rc::new(std::cell::Cell::new(Rgba::BLACK));
+    let bg_color_cell = Rc::new(std::cell::Cell::new(Rgba::WHITE));
 
-    let btn_swap = Button::from_icon_name("object-flip-horizontal-symbolic");
-    btn_swap.set_tooltip_text(Some(tr(StrKey::SwapColors)));
-    btn_swap.add_css_class("flat");
+    let wells_box = GtkBox::new(Orientation::Vertical, 4);
+    wells_box.set_halign(Align::Center);
+    wells_box.set_margin_top(2);
 
-    color_box.append(&color1_btn);
-    color_box.append(&color2_btn);
-    color_box.append(&btn_swap);
-    tool_rail.append(&color_box);
+    let make_swatch_da = |col_cell: Rc<std::cell::Cell<Rgba>>| -> DrawingArea {
+        let da = DrawingArea::new();
+        da.set_content_width(22);
+        da.set_content_height(22);
+        da.set_draw_func(move |_, cr, w, h| {
+            let c = col_cell.get();
+            cr.set_source_rgba(
+                c.r as f64 / 255.0,
+                c.g as f64 / 255.0,
+                c.b as f64 / 255.0,
+                c.a as f64 / 255.0,
+            );
+            cr.rectangle(0.0, 0.0, w as f64, h as f64);
+            let _ = cr.fill();
+        });
+        da
+    };
+
+    let fg_da = make_swatch_da(fg_color_cell.clone());
+    let bg_da = make_swatch_da(bg_color_cell.clone());
+
+    let btn_fg_well = Button::new();
+    btn_fg_well.set_child(Some(&fg_da));
+    btn_fg_well.add_css_class("sadeem-color-well");
+    btn_fg_well.add_css_class("sadeem-color-well-active");
+    btn_fg_well.set_tooltip_text(Some(tr(StrKey::Color1)));
+    btn_fg_well.set_overflow(gtk4::Overflow::Hidden);
+
+    let btn_bg_well = Button::new();
+    btn_bg_well.set_child(Some(&bg_da));
+    btn_bg_well.add_css_class("sadeem-color-well");
+    btn_bg_well.set_tooltip_text(Some(tr(StrKey::Color2)));
+    btn_bg_well.set_overflow(gtk4::Overflow::Hidden);
+
+    // Popover Color Palette emerging from the color well (5-col swatches + HEX + Full RGBA Picker)
+    let palette_popover = Popover::new();
+    palette_popover.set_parent(&btn_fg_well);
+    palette_popover.set_position(if is_rtl() {
+        gtk4::PositionType::Left
+    } else {
+        gtk4::PositionType::Right
+    });
+    let pal_pop_box = GtkBox::new(Orientation::Vertical, 8);
+    pal_pop_box.set_size_request(196, -1);
 
     let pal_flow = FlowBox::new();
-    pal_flow.set_max_children_per_line(3);
-    pal_flow.set_min_children_per_line(3);
+    pal_flow.set_max_children_per_line(5);
+    pal_flow.set_min_children_per_line(5);
     pal_flow.set_selection_mode(SelectionMode::None);
-    pal_flow.set_row_spacing(2);
-    pal_flow.set_column_spacing(2);
+    pal_flow.set_row_spacing(6);
+    pal_flow.set_column_spacing(6);
     pal_flow.set_halign(Align::Center);
 
     let mut swatch_buttons: Vec<(Rgba, Button)> = Vec::new();
@@ -853,23 +997,58 @@ pub fn build_main_window(
         let sb = Button::new();
         sb.add_css_class("sadeem-swatch-btn");
         sb.set_tooltip_text(Some(&swatch_col.to_hex()));
-        let css = gtk4::CssProvider::new();
-        css.load_from_string(&format!(
-            "button {{ background-image: none; background-color: {}; }}",
-            swatch_col.to_hex()
-        ));
-        #[allow(deprecated)]
-        sb.style_context()
-            .add_provider(&css, gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION);
+        sb.set_overflow(gtk4::Overflow::Hidden);
+        let sda = DrawingArea::new();
+        sda.set_content_width(28);
+        sda.set_content_height(28);
+        sda.set_draw_func(move |_, cr, w, h| {
+            cr.set_source_rgba(
+                swatch_col.r as f64 / 255.0,
+                swatch_col.g as f64 / 255.0,
+                swatch_col.b as f64 / 255.0,
+                swatch_col.a as f64 / 255.0,
+            );
+            cr.rectangle(0.0, 0.0, w as f64, h as f64);
+            let _ = cr.fill();
+        });
+        sb.set_child(Some(&sda));
         pal_flow.append(&sb);
         swatch_buttons.push((swatch_col, sb));
     }
-    let pal_scroll = ScrolledWindow::builder()
-        .hscrollbar_policy(PolicyType::Never)
-        .vexpand(true)
-        .child(&pal_flow)
-        .build();
-    tool_rail.append(&pal_scroll);
+
+    let hex_row = GtkBox::new(Orientation::Horizontal, 6);
+    let hex_entry = Entry::new();
+    hex_entry.set_text("#000000");
+    hex_entry.set_hexpand(true);
+    hex_entry.set_direction(gtk4::TextDirection::Ltr);
+    hex_entry.add_css_class("sadeem-tabular");
+    let cd1 = ColorDialog::new();
+    cd1.set_with_alpha(true);
+    let color1_btn = ColorDialogButton::new(Some(cd1));
+    color1_btn.set_rgba(&rgba_to_gdk(Rgba::BLACK));
+    color1_btn.set_tooltip_text(Some(tr(StrKey::Color1)));
+    let cd2 = ColorDialog::new();
+    cd2.set_with_alpha(true);
+    let color2_btn = ColorDialogButton::new(Some(cd2));
+    color2_btn.set_rgba(&rgba_to_gdk(Rgba::WHITE));
+    color2_btn.set_tooltip_text(Some(tr(StrKey::Color2)));
+
+    hex_row.append(&hex_entry);
+    hex_row.append(&color1_btn);
+    hex_row.append(&color2_btn);
+
+    pal_pop_box.append(&pal_flow);
+    pal_pop_box.append(&hex_row);
+    palette_popover.set_child(Some(&pal_pop_box));
+
+    let btn_swap = Button::from_icon_name("object-flip-horizontal-symbolic");
+    btn_swap.set_tooltip_text(Some(&format!("{} (X)", tr(StrKey::SwapColors))));
+    btn_swap.add_css_class("sadeem-ghost-btn");
+
+    wells_box.append(&btn_fg_well);
+    wells_box.append(&btn_bg_well);
+    wells_box.append(&btn_swap);
+    tool_rail.append(&wells_box);
 
     // ---- Photoshop-Style Layers Panel inside AdwOverlaySplitView (NEVER bloats or jumps!) ----
     let layers_panel = GtkBox::new(Orientation::Vertical, 6);
@@ -1040,12 +1219,17 @@ pub fn build_main_window(
     let tool_rail_scroll = ScrolledWindow::builder()
         .hscrollbar_policy(PolicyType::Never)
         .vscrollbar_policy(PolicyType::Automatic)
-        .vexpand(true)
-        .hexpand(false)
+        .propagate_natural_width(true)
+        .propagate_natural_height(true)
+        .halign(Align::Start)
+        .valign(Align::Start)
+        .margin_start(8)
+        .margin_top(8)
+        .margin_bottom(8)
         .child(&tool_rail)
         .build();
+    canvas_overlay.add_overlay(&tool_rail_scroll);
 
-    workspace.append(&tool_rail_scroll);
     workspace.append(&split_view);
     root_box.append(&workspace);
 
@@ -1159,6 +1343,13 @@ pub fn build_main_window(
         let b_redo = btn_redo.clone();
         let c1_btn = color1_btn.clone();
         let c2_btn = color2_btn.clone();
+        let fg_cell_s = fg_color_cell.clone();
+        let bg_cell_s = bg_color_cell.clone();
+        let fg_da_s = fg_da.clone();
+        let bg_da_s = bg_da.clone();
+        let hex_e_s = hex_entry.clone();
+        let fg_well_s = btn_fg_well.clone();
+        let bg_well_s = btn_bg_well.clone();
         let l_cur = lbl_cursor.clone();
         let l_dim = lbl_dims.clone();
         let l_sel = lbl_sel.clone();
@@ -1210,7 +1401,7 @@ pub fn build_main_window(
         let lbl_drop_hex_c = lbl_drop_hex.clone();
         let tv_tabs = tab_view.clone();
         let t_strip = tab_strip.clone();
-        let tbtns_sync = tool_buttons_rc.clone();
+        let rslots_sync = rail_slots_rc.clone();
         let call_sync_c = call_sync.clone();
         let last_tabs_sig: Rc<RefCell<Vec<(usize, String, bool, bool)>>> = Rc::new(RefCell::new(Vec::new()));
         let tb_dirty_map = tabs.clone();
@@ -1248,6 +1439,21 @@ pub fn build_main_window(
 
             c1_btn.set_rgba(&rgba_to_gdk(st.color1));
             c2_btn.set_rgba(&rgba_to_gdk(st.color2));
+            fg_cell_s.set(st.color1);
+            bg_cell_s.set(st.color2);
+            fg_da_s.queue_draw();
+            bg_da_s.queue_draw();
+            if !hex_e_s.has_focus() {
+                let active_c = if st.active_color_slot == 2 { st.color2 } else { st.color1 };
+                hex_e_s.set_text(&active_c.to_hex());
+            }
+            if st.active_color_slot == 2 {
+                bg_well_s.add_css_class("sadeem-color-well-active");
+                fg_well_s.remove_css_class("sadeem-color-well-active");
+            } else {
+                fg_well_s.add_css_class("sadeem-color-well-active");
+                bg_well_s.remove_css_class("sadeem-color-well-active");
+            }
 
             if let Some((cx, cy)) = st.cursor_doc_pos {
                 l_cur.set_text(&format!("{cx}, {cy}"));
@@ -1274,11 +1480,17 @@ pub fn build_main_window(
                 z_entry.set_text(&format!("{}%", zpct as i32));
             }
 
-            // Sync left tool rail active button when switching tabs!
+            // Sync floating 11-slot Tool Rail active slot & sibling icon when switching tools/tabs
             let t = st.tool;
-            for &(tb_tool, ref tb_btn) in tbtns_sync.iter() {
-                if tb_tool == t && !tb_btn.is_active() {
-                    tb_btn.set_active(true);
+            for slot in rslots_sync.iter() {
+                if slot.tools.contains(&t) {
+                    slot.active_tool.set(t);
+                    let (ic_name, lbl, sc) = tool_meta(t);
+                    slot.icon.set_icon_name(Some(ic_name));
+                    slot.btn.set_tooltip_text(Some(&format!("{lbl} ({sc})")));
+                    if !slot.btn.is_active() {
+                        slot.btn.set_active(true);
+                    }
                     break;
                 }
             }
@@ -1859,46 +2071,89 @@ pub fn build_main_window(
         });
     }
 
-    // ---- Wire Tool Buttons ----
-    for &(tool, ref tb) in tool_buttons_rc.iter() {
+    // ---- Unified Tool Selection Helper + Floating 11-Slot Rail & Sibling Menus ----
+    let select_tool: Rc<dyn Fn(Tool)> = {
         let get_t = active_tab.clone();
         let sy_c = call_sync.clone();
-        let sync_f = syncing_ui.clone();
         let te_c = text_entry.clone();
-        tb.connect_toggled(move |b| {
-            if *sync_f.borrow() {
-                return;
-            }
-            if b.is_active() {
-                if let Some((st_rc, cv, _)) = get_t() {
-                    let mut committed_text = false;
-                    {
-                        let mut st = st_rc.borrow_mut();
-                        if st.tool != tool {
-                            if st.commit_active_text(tr(StrKey::TextLayerPrefix)) {
-                                committed_text = true;
-                            }
-                            st.doc.commit_overlays();
-                            st.crop_rect = None;
-                            st.tool = tool;
-                            if tool == Tool::MagicEraser && st.brush_size < 18.0 {
-                                st.brush_size = 36.0;
-                            }
-                            st.invalidate();
+        Rc::new(move |tool: Tool| {
+            if let Some((st_rc, cv, _)) = get_t() {
+                let mut committed_text = false;
+                {
+                    let mut st = st_rc.borrow_mut();
+                    if st.tool != tool {
+                        if st.commit_active_text(tr(StrKey::TextLayerPrefix)) {
+                            committed_text = true;
                         }
-                    }
-                    // CRITICAL: Drop `st` borrow BEFORE mutating `text_entry` so GTK's synchronous
-                    // `changed` signal NEVER re-enters `st_rc.borrow_mut()`!
-                    if committed_text {
-                        te_c.set_text("");
-                    }
-                    cv.queue_draw();
-                    sy_c();
-                    if tool == Tool::Text {
-                        te_c.grab_focus();
+                        st.doc.commit_overlays();
+                        st.crop_rect = None;
+                        st.tool = tool;
+                        if tool == Tool::MagicEraser && st.brush_size < 18.0 {
+                            st.brush_size = 36.0;
+                        }
+                        st.invalidate();
                     }
                 }
+                if committed_text {
+                    te_c.set_text("");
+                }
+                cv.queue_draw();
+                sy_c();
+                if tool == Tool::Text {
+                    te_c.grab_focus();
+                }
             }
+        })
+    };
+
+    for slot in rail_slots_rc.iter() {
+        let sel_fn = select_tool.clone();
+        let sync_f = syncing_ui.clone();
+        let active_t = slot.active_tool.clone();
+        slot.btn.connect_toggled(move |b| {
+            if *sync_f.borrow() || !b.is_active() {
+                return;
+            }
+            sel_fn(active_t.get());
+        });
+
+        if let Some(ref pop) = slot.popover {
+            // Right-click opens sibling menu
+            let rclick = gtk4::GestureClick::new();
+            rclick.set_button(3);
+            let p_rc = pop.clone();
+            rclick.connect_pressed(move |_, _, _, _| {
+                p_rc.popup();
+            });
+            slot.btn.add_controller(rclick);
+
+            // Long-press opens sibling menu
+            let lpress = gtk4::GestureLongPress::new();
+            let p_lp = pop.clone();
+            lpress.connect_pressed(move |_, _, _| {
+                p_lp.popup();
+            });
+            slot.btn.add_controller(lpress);
+
+            // Clicking an already-active multi-sibling slot opens its sibling menu
+            let aclick = gtk4::GestureClick::new();
+            aclick.set_button(1);
+            let p_ac = pop.clone();
+            let b_ac = slot.btn.clone();
+            aclick.connect_pressed(move |_, _, _, _| {
+                if b_ac.is_active() {
+                    p_ac.popup();
+                }
+            });
+            slot.btn.add_controller(aclick);
+        }
+    }
+
+    for (sib_tool, sib_btn, pop) in sibling_menu_items {
+        let sel_fn = select_tool.clone();
+        sib_btn.connect_clicked(move |_| {
+            sel_fn(sib_tool);
+            pop.popdown();
         });
     }
 
@@ -1944,52 +2199,37 @@ pub fn build_main_window(
         (2, Tool::MagicWand),
         (3, Tool::SmartSelect),
     ] {
-        let tbtns = tool_buttons_rc.clone();
+        let sel_fn = select_tool.clone();
         let sync_f = syncing_ui.clone();
         sel_seg_btns[idx].connect_toggled(move |b| {
             if *sync_f.borrow() || !b.is_active() {
                 return;
             }
-            for &(t, ref tb) in tbtns.iter() {
-                if t == target_tool {
-                    tb.set_active(true);
-                    break;
-                }
-            }
+            sel_fn(target_tool);
         });
     }
 
     // Eraser / Magic Eraser segmented switcher
     for (idx, target_tool) in [(0usize, Tool::Eraser), (1, Tool::MagicEraser)] {
-        let tbtns = tool_buttons_rc.clone();
+        let sel_fn = select_tool.clone();
         let sync_f = syncing_ui.clone();
         eraser_seg_btns[idx].connect_toggled(move |b| {
             if *sync_f.borrow() || !b.is_active() {
                 return;
             }
-            for &(t, ref tb) in tbtns.iter() {
-                if t == target_tool {
-                    tb.set_active(true);
-                    break;
-                }
-            }
+            sel_fn(target_tool);
         });
     }
 
     // Fill / Gradient segmented switcher
     for (idx, target_tool) in [(0usize, Tool::Fill), (1, Tool::Gradient)] {
-        let tbtns = tool_buttons_rc.clone();
+        let sel_fn = select_tool.clone();
         let sync_f = syncing_ui.clone();
         fill_seg_btns[idx].connect_toggled(move |b| {
             if *sync_f.borrow() || !b.is_active() {
                 return;
             }
-            for &(t, ref tb) in tbtns.iter() {
-                if t == target_tool {
-                    tb.set_active(true);
-                    break;
-                }
-            }
+            sel_fn(target_tool);
         });
     }
 
@@ -2437,12 +2677,66 @@ pub fn build_main_window(
         text_entry.connect_activate(move |_| ct2());
     }
 
-    // ---- Wire Colors & Swatches ----
+    // ---- Wire Colors, Popover Palette, HEX Input & Swatches ----
+    {
+        let get_t = active_tab.clone();
+        let sy_c = call_sync.clone();
+        let pop = palette_popover.clone();
+        btn_fg_well.connect_clicked(move |_| {
+            if let Some((st_rc, _, _)) = get_t() {
+                st_rc.borrow_mut().active_color_slot = 1;
+            }
+            sy_c();
+            pop.popup();
+        });
+    }
+    {
+        let get_t = active_tab.clone();
+        let sy_c = call_sync.clone();
+        let pop = palette_popover.clone();
+        btn_bg_well.connect_clicked(move |_| {
+            if let Some((st_rc, _, _)) = get_t() {
+                st_rc.borrow_mut().active_color_slot = 2;
+            }
+            sy_c();
+            pop.popup();
+        });
+    }
+    {
+        let get_t = active_tab.clone();
+        let sy_c = call_sync.clone();
+        hex_entry.connect_activate(move |e| {
+            let raw = e.text();
+            let s = raw.trim().trim_start_matches('#');
+            let parsed = if s.len() == 6 {
+                u32::from_str_radix(s, 16).ok().map(|v| {
+                    Rgba::rgb(((v >> 16) & 0xFF) as u8, ((v >> 8) & 0xFF) as u8, (v & 0xFF) as u8)
+                })
+            } else if s.len() == 8 {
+                u32::from_str_radix(s, 16).ok().map(|v| {
+                    Rgba::new(
+                        ((v >> 24) & 0xFF) as u8,
+                        ((v >> 16) & 0xFF) as u8,
+                        ((v >> 8) & 0xFF) as u8,
+                        (v & 0xFF) as u8,
+                    )
+                })
+            } else {
+                None
+            };
+            if let Some(col) = parsed {
+                if let Some((st_rc, cv, _)) = get_t() {
+                    st_rc.borrow_mut().set_active_color(col);
+                    cv.queue_draw();
+                    sy_c();
+                }
+            }
+        });
+    }
     {
         let get_t = active_tab.clone();
         let sync_f = syncing_ui.clone();
-        let c1_b = color1_btn.clone();
-        let c2_b = color2_btn.clone();
+        let sy_c = call_sync.clone();
         color1_btn.connect_rgba_notify(move |btn| {
             if *sync_f.borrow() {
                 return;
@@ -2451,18 +2745,16 @@ pub fn build_main_window(
                 let mut st = st_rc.borrow_mut();
                 st.active_color_slot = 1;
                 st.set_active_color(gdk_to_rgba(btn.rgba()));
-                c1_b.add_css_class("sadeem-color-well-active");
-                c2_b.remove_css_class("sadeem-color-well-active");
                 drop(st);
                 cv.queue_draw();
+                sy_c();
             }
         });
     }
     {
         let get_t = active_tab.clone();
         let sync_f = syncing_ui.clone();
-        let c1_b = color1_btn.clone();
-        let c2_b = color2_btn.clone();
+        let sy_c = call_sync.clone();
         color2_btn.connect_rgba_notify(move |btn| {
             if *sync_f.borrow() {
                 return;
@@ -2471,10 +2763,9 @@ pub fn build_main_window(
                 let mut st = st_rc.borrow_mut();
                 st.active_color_slot = 2;
                 st.set_active_color(gdk_to_rgba(btn.rgba()));
-                c2_b.add_css_class("sadeem-color-well-active");
-                c1_b.remove_css_class("sadeem-color-well-active");
                 drop(st);
                 cv.queue_draw();
+                sy_c();
             }
         });
     }
@@ -3524,7 +3815,7 @@ pub fn build_main_window(
     add_window_action(&window, "ai-magic-erase", {
         let get_t = active_tab.clone();
         let f_erase = do_ai_magic_erase.clone();
-        let tbtns = tool_buttons_rc.clone();
+        let sel_fn = select_tool.clone();
         move || {
             if let Some((st_rc, _, _)) = get_t() {
                 let has_target = st_rc
@@ -3539,12 +3830,7 @@ pub fn build_main_window(
                     return;
                 }
             }
-            for &(t, ref tb) in tbtns.iter() {
-                if t == Tool::MagicEraser {
-                    tb.set_active(true);
-                    break;
-                }
-            }
+            sel_fn(Tool::MagicEraser);
         }
     });
     add_window_action(&window, "ai-upscale", {
@@ -3571,14 +3857,9 @@ pub fn build_main_window(
         }
     });
     add_window_action(&window, "ai-smart-select", {
-        let tbtns = tool_buttons_rc.clone();
+        let sel_fn = select_tool.clone();
         move || {
-            for &(t, ref tb) in tbtns.iter() {
-                if t == Tool::SmartSelect {
-                    tb.set_active(true);
-                    break;
-                }
-            }
+            sel_fn(Tool::SmartSelect);
         }
     });
     for (act_name, fx_kind) in [
@@ -3669,7 +3950,7 @@ pub fn build_main_window(
         let crop_k = do_apply_crop.clone();
         let magic_erase_k = do_ai_magic_erase.clone();
         let win_k = window.clone();
-        let tbtns_k = tool_buttons_rc.clone();
+        let sel_k = select_tool.clone();
 
         key_ctrl.connect_key_pressed(move |_, key, keycode, mods| {
             let ctrl = mods.contains(gdk::ModifierType::CONTROL_MASK);
@@ -3700,12 +3981,7 @@ pub fn build_main_window(
             // Resolve physical Latin letter regardless of active keyboard layout (Arabic / Russian / Persian / etc.)!
             let ch = physical_latin_key(key, keycode);
             let activate_tool = |target: Tool| {
-                for &(t, ref tb) in tbtns_k.iter() {
-                    if t == target {
-                        tb.set_active(true);
-                        break;
-                    }
-                }
+                sel_k(target);
             };
 
             if ctrl {
