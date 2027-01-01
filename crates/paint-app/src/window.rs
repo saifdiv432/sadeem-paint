@@ -24,9 +24,9 @@ use gtk4::prelude::*;
 use gtk4::{
     Align, Box as GtkBox, Button, CheckButton, ColorDialog, ColorDialogButton, DrawingArea,
     DropDown, DropTarget, Entry, EventControllerKey, FileDialog, FileFilter, FlowBox, Grid, Image,
-    Label, MenuButton, Orientation, Overlay, PolicyType, Popover, PropagationPhase, Scale,
-    ScrolledWindow, SelectionMode, Separator, SpinButton, Spinner, StringList, ToggleButton,
-    Widget,
+    Label, MenuButton, Orientation, Overlay, PolicyType, Popover, PropagationPhase, ScrolledWindow,
+    SelectionMode, SpinButton, Spinner, Stack, StackTransitionType, StringList, Switch,
+    ToggleButton, Widget,
 };
 use libadwaita as adw;
 use libadwaita::prelude::*;
@@ -34,7 +34,7 @@ use sadeem_paint_core::brush::{BlurMode, BrushKind};
 use sadeem_paint_core::buffer::PixelBuffer;
 use sadeem_paint_core::color::{Rgba, DEFAULT_PALETTE};
 use sadeem_paint_core::fill::GradientKind;
-use sadeem_paint_core::layer::{BlendMode, LayerKind};
+use sadeem_paint_core::layer::{AdjustmentLayerParams, BlendMode, LayerEffects, LayerKind};
 use sadeem_paint_core::shapes::{FillStyle, OutlineStyle, ShapeKind};
 use sadeem_paint_core::Document;
 use std::cell::RefCell;
@@ -1050,105 +1050,246 @@ pub fn build_main_window(
     wells_box.append(&btn_swap);
     tool_rail.append(&wells_box);
 
-    // ---- Photoshop-Style Layers Panel inside AdwOverlaySplitView (NEVER bloats or jumps!) ----
-    let layers_panel = GtkBox::new(Orientation::Vertical, 6);
-    layers_panel.add_css_class("sadeem-layers-panel");
+    // ---- Floating Inspector Island (288px, Layers + AI tabs, 8 inline Adjustments + Live FX, DESIGN.md §7) ----
+    let inspector_outer = GtkBox::new(Orientation::Vertical, 0);
+    inspector_outer.set_margin_top(8);
+    inspector_outer.set_margin_bottom(8);
+    inspector_outer.set_margin_start(8);
+    inspector_outer.set_margin_end(8);
 
-    let layers_hdr = GtkBox::new(Orientation::Horizontal, 2);
-    layers_hdr.set_margin_start(10);
-    layers_hdr.set_margin_end(6);
-    layers_hdr.set_margin_top(8);
-    let layers_lbl = Label::new(Some(tr(StrKey::Layers)));
-    layers_lbl.add_css_class("heading");
-    layers_lbl.set_hexpand(true);
-    layers_lbl.set_xalign(0.0);
-    let btn_add_layer = Button::from_icon_name("list-add-symbolic");
-    btn_add_layer.set_tooltip_text(Some(tr(StrKey::AddLayer)));
-    btn_add_layer.add_css_class("flat");
-    let btn_add_adj = Button::from_icon_name(ICON_ADJUSTMENT);
-    btn_add_adj.set_tooltip_text(Some(tr(StrKey::AddAdjustmentLayer)));
-    btn_add_adj.add_css_class("flat");
-    let btn_add_mask = Button::from_icon_name(ICON_MASK);
-    btn_add_mask.set_tooltip_text(Some(tr(StrKey::AddMask)));
-    btn_add_mask.add_css_class("flat");
-    let btn_fx = Button::from_icon_name(ICON_FX);
-    btn_fx.set_tooltip_text(Some(tr(StrKey::LayerEffects)));
-    btn_fx.add_css_class("flat");
-    layers_hdr.append(&layers_lbl);
-    layers_hdr.append(&btn_add_layer);
-    layers_hdr.append(&btn_add_adj);
-    layers_hdr.append(&btn_add_mask);
-    layers_hdr.append(&btn_fx);
-    layers_panel.append(&layers_hdr);
+    let layers_panel = GtkBox::new(Orientation::Vertical, 8);
+    layers_panel.add_css_class("sadeem-inspector");
+    layers_panel.set_vexpand(true);
+    inspector_outer.append(&layers_panel);
 
-    // Active Layer Blend + Opacity
-    let layer_ctrl_box = GtkBox::new(Orientation::Vertical, 4);
-    layer_ctrl_box.set_margin_start(10);
-    layer_ctrl_box.set_margin_end(10);
-    let blend_row = GtkBox::new(Orientation::Horizontal, 6);
-    blend_row.append(&Label::new(Some(tr(StrKey::BlendMode))));
+    // Top 2-tab segmented switcher: "Layers" | "AI"
+    let (insp_seg_box, insp_seg_btns) = make_seg(&[tr(StrKey::Layers), tr(StrKey::InspectorAi)]);
+    insp_seg_box.set_homogeneous(true);
+    for b in &insp_seg_btns {
+        b.set_hexpand(true);
+    }
+    layers_panel.append(&insp_seg_box);
+
+    let inspector_stack = Stack::new();
+    inspector_stack.set_vexpand(true);
+    inspector_stack.set_transition_type(StackTransitionType::Crossfade);
+    inspector_stack.set_transition_duration(180);
+    layers_panel.append(&inspector_stack);
+
+    // === Tab 1: LAYERS ===
+    let layers_tab_box = GtkBox::new(Orientation::Vertical, 8);
+    layers_tab_box.set_vexpand(true);
+
+    // Row 1: Blend mode dropdown + Layer Opacity ValueBar
+    let blend_op_row = GtkBox::new(Orientation::Horizontal, 6);
     let blend_labels: Vec<&str> = BlendMode::ALL.iter().map(|&m| blend_name(m)).collect();
     let blend_dd = DropDown::new(Some(StringList::new(&blend_labels)), gtk4::Expression::NONE);
-    blend_dd.set_hexpand(true);
-    blend_row.append(&blend_dd);
+    blend_dd.set_size_request(92, -1);
+    let vb_layer_op = ValueBar::new(tr(StrKey::LayerOpacity), 0.0, 100.0, 1.0, 100.0, 0, "%");
+    vb_layer_op.root.set_hexpand(true);
+    blend_op_row.append(&blend_dd);
+    blend_op_row.append(&vb_layer_op.root);
+    layers_tab_box.append(&blend_op_row);
 
-    let lop_row = GtkBox::new(Orientation::Horizontal, 6);
-    lop_row.append(&Label::new(Some(tr(StrKey::Opacity))));
-    let layer_op_scale = Scale::with_range(Orientation::Horizontal, 0.0, 100.0, 1.0);
-    layer_op_scale.set_value(100.0);
-    layer_op_scale.set_hexpand(true);
-    lop_row.append(&layer_op_scale);
-
-    // Mask hint label (visible when painting on mask!)
+    // Mask hint label (visible when painting on mask)
     let lbl_mask_hint = Label::new(Some(tr(StrKey::EditingMaskHint)));
-    lbl_mask_hint.add_css_class("caption");
-    lbl_mask_hint.add_css_class("accent");
+    lbl_mask_hint.add_css_class("sadeem-dim-text");
     lbl_mask_hint.set_wrap(true);
     lbl_mask_hint.set_xalign(0.0);
     lbl_mask_hint.set_visible(false);
+    layers_tab_box.append(&lbl_mask_hint);
 
-    layer_ctrl_box.append(&blend_row);
-    layer_ctrl_box.append(&lop_row);
-    layer_ctrl_box.append(&lbl_mask_hint);
-    layers_panel.append(&layer_ctrl_box);
-    layers_panel.append(&Separator::new(Orientation::Horizontal));
-
+    // Scrollable Layer List
     let layers_list_box = GtkBox::new(Orientation::Vertical, 2);
     let layers_scroll = ScrolledWindow::builder()
         .hscrollbar_policy(PolicyType::Never)
+        .vscrollbar_policy(PolicyType::Automatic)
         .propagate_natural_width(false)
+        .min_content_height(132)
         .vexpand(true)
         .child(&layers_list_box)
         .build();
-    layers_panel.append(&layers_scroll);
+    layers_tab_box.append(&layers_scroll);
 
-    // Bottom layer toolbar (Duplicate / Up / Down / Merge / Flatten / Delete)
-    let layers_foot = GtkBox::new(Orientation::Horizontal, 2);
-    layers_foot.set_halign(Align::Center);
-    layers_foot.set_margin_bottom(6);
+    // 6 Layer Action Buttons: Add, Adjustment, Mask, FX, Duplicate, Delete
+    let layers_actions_row = GtkBox::new(Orientation::Horizontal, 2);
+    layers_actions_row.set_homogeneous(true);
+    let btn_add_layer = Button::from_icon_name("list-add-symbolic");
+    btn_add_layer.set_tooltip_text(Some(tr(StrKey::AddLayer)));
+    btn_add_layer.add_css_class("sadeem-ghost-btn");
+    let btn_add_adj = Button::from_icon_name(ICON_ADJUSTMENT);
+    btn_add_adj.set_tooltip_text(Some(tr(StrKey::AddAdjustmentLayer)));
+    btn_add_adj.add_css_class("sadeem-ghost-btn");
+    let btn_add_mask = Button::from_icon_name(ICON_MASK);
+    btn_add_mask.set_tooltip_text(Some(tr(StrKey::AddMask)));
+    btn_add_mask.add_css_class("sadeem-ghost-btn");
+    let btn_fx = Button::from_icon_name(ICON_FX);
+    btn_fx.set_tooltip_text(Some(tr(StrKey::LayerEffects)));
+    btn_fx.add_css_class("sadeem-ghost-btn");
     let btn_dup_layer = Button::from_icon_name("edit-copy-symbolic");
     btn_dup_layer.set_tooltip_text(Some(tr(StrKey::DuplicateLayer)));
-    btn_dup_layer.add_css_class("flat");
-    let btn_l_up = Button::from_icon_name("go-up-symbolic");
-    btn_l_up.set_tooltip_text(Some(tr(StrKey::MoveLayerUp)));
-    btn_l_up.add_css_class("flat");
-    let btn_l_down = Button::from_icon_name("go-down-symbolic");
-    btn_l_down.set_tooltip_text(Some(tr(StrKey::MoveLayerDown)));
-    btn_l_down.add_css_class("flat");
-    let btn_l_merge = Button::from_icon_name("object-merge-symbolic");
-    btn_l_merge.set_tooltip_text(Some(tr(StrKey::MergeDown)));
-    btn_l_merge.add_css_class("flat");
-    let btn_l_flat = Button::from_icon_name("view-continuous-symbolic");
-    btn_l_flat.set_tooltip_text(Some(tr(StrKey::FlattenAll)));
-    btn_l_flat.add_css_class("flat");
+    btn_dup_layer.add_css_class("sadeem-ghost-btn");
     let btn_del_layer = Button::from_icon_name("user-trash-symbolic");
     btn_del_layer.set_tooltip_text(Some(tr(StrKey::DeleteLayer)));
-    btn_del_layer.add_css_class("flat");
-    for b in [&btn_dup_layer, &btn_l_up, &btn_l_down, &btn_l_merge, &btn_l_flat, &btn_del_layer] {
-        layers_foot.append(b);
+    btn_del_layer.add_css_class("sadeem-ghost-btn");
+    for b in [
+        &btn_add_layer,
+        &btn_add_adj,
+        &btn_add_mask,
+        &btn_fx,
+        &btn_dup_layer,
+        &btn_del_layer,
+    ] {
+        layers_actions_row.append(b);
     }
-    layers_panel.append(&Separator::new(Orientation::Horizontal));
-    layers_panel.append(&layers_foot);
+    layers_tab_box.append(&layers_actions_row);
+
+    let prop_sep = GtkBox::new(Orientation::Horizontal, 0);
+    prop_sep.add_css_class("sadeem-rail-sep");
+    layers_tab_box.append(&prop_sep);
+
+    // Inline Contextual Properties Stack (scrollable: 8 Adjustment ValueBars OR Live Layer FX)
+    let props_stack = Stack::new();
+    props_stack.set_vhomogeneous(false);
+    props_stack.set_transition_type(StackTransitionType::Crossfade);
+    props_stack.set_transition_duration(160);
+
+    // --- Properties Page A: 8 Adjustment Layer ValueBars + Reset ---
+    let adj_props_box = GtkBox::new(Orientation::Vertical, 4);
+    let adj_hdr = GtkBox::new(Orientation::Horizontal, 6);
+    let lbl_adj_title = Label::new(Some(tr(StrKey::LightingAndColor)));
+    lbl_adj_title.set_xalign(0.0);
+    lbl_adj_title.set_hexpand(true);
+    lbl_adj_title.add_css_class("heading");
+    let btn_adj_reset = Button::with_label(tr(StrKey::ResetAll));
+    btn_adj_reset.add_css_class("sadeem-reset-link");
+    adj_hdr.append(&lbl_adj_title);
+    adj_hdr.append(&btn_adj_reset);
+    adj_props_box.append(&adj_hdr);
+
+    let vb_adj_exp = ValueBar::new(tr(StrKey::Exposure), -2.0, 2.0, 0.05, 0.0, 2, "");
+    let vb_adj_bri = ValueBar::new(tr(StrKey::Brightness), -100.0, 100.0, 1.0, 0.0, 0, "");
+    let vb_adj_con = ValueBar::new(tr(StrKey::Contrast), -80.0, 120.0, 1.0, 0.0, 0, "");
+    let vb_adj_sat = ValueBar::new(tr(StrKey::Saturation), -100.0, 120.0, 1.0, 0.0, 0, "");
+    let vb_adj_wrm = ValueBar::new(tr(StrKey::Warmth), -100.0, 100.0, 1.0, 0.0, 0, "");
+    let vb_adj_sha = ValueBar::new(tr(StrKey::Shadows), -100.0, 100.0, 1.0, 0.0, 0, "");
+    let vb_adj_hig = ValueBar::new(tr(StrKey::Highlights), -100.0, 100.0, 1.0, 0.0, 0, "");
+    let vb_adj_vig = ValueBar::new(tr(StrKey::Vignette), 0.0, 100.0, 1.0, 0.0, 0, "");
+    for vb in [
+        &vb_adj_exp,
+        &vb_adj_bri,
+        &vb_adj_con,
+        &vb_adj_sat,
+        &vb_adj_wrm,
+        &vb_adj_sha,
+        &vb_adj_hig,
+        &vb_adj_vig,
+    ] {
+        adj_props_box.append(&vb.root);
+    }
+    props_stack.add_named(&adj_props_box, Some("adj"));
+
+    // --- Properties Page B: Live Layer FX (Drop Shadow, Outer Glow, Outer Stroke) ---
+    let fx_props_box = GtkBox::new(Orientation::Vertical, 6);
+    let fx_hdr = GtkBox::new(Orientation::Horizontal, 6);
+    let lbl_fx_title = Label::new(Some(tr(StrKey::LayerEffects)));
+    lbl_fx_title.set_xalign(0.0);
+    lbl_fx_title.set_hexpand(true);
+    lbl_fx_title.add_css_class("heading");
+    let btn_fx_reset = Button::with_label(tr(StrKey::ResetAll));
+    btn_fx_reset.add_css_class("sadeem-reset-link");
+    fx_hdr.append(&lbl_fx_title);
+    fx_hdr.append(&btn_fx_reset);
+    fx_props_box.append(&fx_hdr);
+
+    let make_fx_color_btn = |initial: Rgba| -> ColorDialogButton {
+        let cd = ColorDialog::new();
+        cd.set_with_alpha(true);
+        let b = ColorDialogButton::new(Some(cd));
+        b.set_rgba(&rgba_to_gdk(initial));
+        b
+    };
+
+    // Row 1: Drop Shadow (blur 0..24 + color)
+    let fx_sh_card = GtkBox::new(Orientation::Vertical, 6);
+    fx_sh_card.add_css_class("sadeem-fx-row");
+    let fx_sh_top = GtkBox::new(Orientation::Horizontal, 6);
+    let lbl_fx_sh = Label::new(Some(tr(StrKey::DropShadow)));
+    lbl_fx_sh.set_xalign(0.0);
+    lbl_fx_sh.set_hexpand(true);
+    let col_fx_sh = make_fx_color_btn(Rgba::BLACK);
+    let sw_fx_sh = Switch::builder().valign(Align::Center).build();
+    fx_sh_top.append(&lbl_fx_sh);
+    fx_sh_top.append(&col_fx_sh);
+    fx_sh_top.append(&sw_fx_sh);
+    let vb_fx_sh = ValueBar::new(tr(StrKey::GaussianBlur), 0.0, 24.0, 1.0, 8.0, 0, " px");
+    vb_fx_sh.root.set_visible(false);
+    fx_sh_card.append(&fx_sh_top);
+    fx_sh_card.append(&vb_fx_sh.root);
+
+    // Row 2: Outer Glow (radius 1..28 + color)
+    let fx_gl_card = GtkBox::new(Orientation::Vertical, 6);
+    fx_gl_card.add_css_class("sadeem-fx-row");
+    let fx_gl_top = GtkBox::new(Orientation::Horizontal, 6);
+    let lbl_fx_gl = Label::new(Some(tr(StrKey::OuterGlow)));
+    lbl_fx_gl.set_xalign(0.0);
+    lbl_fx_gl.set_hexpand(true);
+    let col_fx_gl = make_fx_color_btn(Rgba::rgb(255, 224, 130));
+    let sw_fx_gl = Switch::builder().valign(Align::Center).build();
+    fx_gl_top.append(&lbl_fx_gl);
+    fx_gl_top.append(&col_fx_gl);
+    fx_gl_top.append(&sw_fx_gl);
+    let vb_fx_gl = ValueBar::new(tr(StrKey::Size), 1.0, 28.0, 1.0, 10.0, 0, " px");
+    vb_fx_gl.root.set_visible(false);
+    fx_gl_card.append(&fx_gl_top);
+    fx_gl_card.append(&vb_fx_gl.root);
+
+    // Row 3: Outer Stroke (width 1..20 + color)
+    let fx_st_card = GtkBox::new(Orientation::Vertical, 6);
+    fx_st_card.add_css_class("sadeem-fx-row");
+    let fx_st_top = GtkBox::new(Orientation::Horizontal, 6);
+    let lbl_fx_st = Label::new(Some(tr(StrKey::OuterStroke)));
+    lbl_fx_st.set_xalign(0.0);
+    lbl_fx_st.set_hexpand(true);
+    let col_fx_st = make_fx_color_btn(Rgba::SADEEM_BURGUNDY);
+    let sw_fx_st = Switch::builder().valign(Align::Center).build();
+    fx_st_top.append(&lbl_fx_st);
+    fx_st_top.append(&col_fx_st);
+    fx_st_top.append(&sw_fx_st);
+    let vb_fx_st = ValueBar::new(tr(StrKey::Size), 1.0, 20.0, 1.0, 3.0, 0, " px");
+    vb_fx_st.root.set_visible(false);
+    fx_st_card.append(&fx_st_top);
+    fx_st_card.append(&vb_fx_st.root);
+
+    fx_props_box.append(&fx_sh_card);
+    fx_props_box.append(&fx_gl_card);
+    fx_props_box.append(&fx_st_card);
+    props_stack.add_named(&fx_props_box, Some("fx"));
+    props_stack.set_visible_child_name("fx");
+
+    let props_scroll = ScrolledWindow::builder()
+        .hscrollbar_policy(PolicyType::Never)
+        .vscrollbar_policy(PolicyType::Automatic)
+        .propagate_natural_width(false)
+        .min_content_height(180)
+        .vexpand(true)
+        .child(&props_stack)
+        .build();
+    layers_tab_box.append(&props_scroll);
+
+    inspector_stack.add_named(&layers_tab_box, Some("layers"));
+
+    // === Tab 2: AI (populated fully in C5; ready with 5 cards container) ===
+    let ai_tab_box = GtkBox::new(Orientation::Vertical, 6);
+    let ai_tab_scroll = ScrolledWindow::builder()
+        .hscrollbar_policy(PolicyType::Never)
+        .vscrollbar_policy(PolicyType::Automatic)
+        .propagate_natural_width(false)
+        .vexpand(true)
+        .child(&ai_tab_box)
+        .build();
+    inspector_stack.add_named(&ai_tab_scroll, Some("ai"));
+    inspector_stack.set_visible_child_name("layers");
 
     // Canvas overlay hosts the morphing Tongue at top-center & Status Capsule at bottom-center
     let canvas_overlay = Overlay::new();
@@ -1210,11 +1351,11 @@ pub fn build_main_window(
     split_view.set_hexpand(true);
     split_view.set_vexpand(true);
     split_view.set_sidebar_position(gtk4::PackType::End);
-    split_view.set_min_sidebar_width(288.0);
-    split_view.set_max_sidebar_width(288.0);
+    split_view.set_min_sidebar_width(304.0);
+    split_view.set_max_sidebar_width(304.0);
     split_view.set_show_sidebar(true);
     split_view.set_content(Some(&canvas_overlay));
-    split_view.set_sidebar(Some(&layers_panel));
+    split_view.set_sidebar(Some(&inspector_outer));
 
     let tool_rail_scroll = ScrolledWindow::builder()
         .hscrollbar_policy(PolicyType::Never)
@@ -1355,8 +1496,28 @@ pub fn build_main_window(
         let l_sel = lbl_sel.clone();
         let z_entry = zoom_entry.clone();
         let l_box = layers_list_box.clone();
-        let lop_scale = layer_op_scale.clone();
+        let lop_vb = vb_layer_op.clone();
         let b_dd = blend_dd.clone();
+        let b_fx_btn = btn_fx.clone();
+        let p_stack = props_stack.clone();
+        let l_adj_title = lbl_adj_title.clone();
+        let vb_exp_s = vb_adj_exp.clone();
+        let vb_bri_s = vb_adj_bri.clone();
+        let vb_con_s = vb_adj_con.clone();
+        let vb_sat_s = vb_adj_sat.clone();
+        let vb_wrm_s = vb_adj_wrm.clone();
+        let vb_sha_s = vb_adj_sha.clone();
+        let vb_hig_s = vb_adj_hig.clone();
+        let vb_vig_s = vb_adj_vig.clone();
+        let sw_sh_s = sw_fx_sh.clone();
+        let vb_sh_s = vb_fx_sh.clone();
+        let col_sh_s = col_fx_sh.clone();
+        let sw_gl_s = sw_fx_gl.clone();
+        let vb_gl_s = vb_fx_gl.clone();
+        let col_gl_s = col_fx_gl.clone();
+        let sw_st_s = sw_fx_st.clone();
+        let vb_st_s = vb_fx_st.clone();
+        let col_st_s = col_fx_st.clone();
         let l_mask_hint = lbl_mask_hint.clone();
         let tg_sync = tongue.clone();
         let lbl_move_d = lbl_move_dims.clone();
@@ -1703,9 +1864,49 @@ pub fn build_main_window(
             l_mask_hint.set_visible(st.doc.editing_mask);
 
             if let Some(layer) = st.doc.active_layer_ref() {
-                lop_scale.set_value((layer.opacity * 100.0) as f64);
+                lop_vb.set_value_silent((layer.opacity * 100.0).round() as f64);
                 if let Some(pos) = BlendMode::ALL.iter().position(|&m| m == layer.blend_mode) {
                     b_dd.set_selected(pos as u32);
+                }
+                match layer.kind {
+                    LayerKind::Adjustment(params) => {
+                        b_dd.set_sensitive(false);
+                        b_dd.set_tooltip_text(Some(tr(StrKey::BlendDisabledAdjHint)));
+                        b_fx_btn.set_sensitive(false);
+                        b_fx_btn.set_tooltip_text(Some(tr(StrKey::FxDisabledAdjHint)));
+                        l_adj_title.set_text(&layer.name);
+                        vb_exp_s.set_value_silent(params.exposure as f64);
+                        vb_bri_s.set_value_silent((params.brightness * 100.0).round() as f64);
+                        vb_con_s.set_value_silent((params.contrast * 100.0).round() as f64);
+                        vb_sat_s.set_value_silent((params.saturation * 100.0).round() as f64);
+                        vb_wrm_s.set_value_silent((params.warmth * 100.0).round() as f64);
+                        vb_sha_s.set_value_silent((params.shadows * 100.0).round() as f64);
+                        vb_hig_s.set_value_silent((params.highlights * 100.0).round() as f64);
+                        vb_vig_s.set_value_silent((params.vignette * 100.0).round() as f64);
+                        p_stack.set_visible_child_name("adj");
+                    }
+                    LayerKind::Raster => {
+                        b_dd.set_sensitive(true);
+                        b_dd.set_tooltip_text(Some(tr(StrKey::BlendMode)));
+                        b_fx_btn.set_sensitive(true);
+                        b_fx_btn.set_tooltip_text(Some(tr(StrKey::LayerEffects)));
+                        let fx = layer.effects;
+                        sw_sh_s.set_active(fx.drop_shadow);
+                        vb_sh_s.root.set_visible(fx.drop_shadow);
+                        vb_sh_s.set_value_silent(fx.shadow_blur as f64);
+                        col_sh_s.set_rgba(&rgba_to_gdk(fx.shadow_color));
+
+                        sw_gl_s.set_active(fx.outer_glow);
+                        vb_gl_s.root.set_visible(fx.outer_glow);
+                        vb_gl_s.set_value_silent(fx.glow_radius as f64);
+                        col_gl_s.set_rgba(&rgba_to_gdk(fx.glow_color));
+
+                        sw_st_s.set_active(fx.stroke);
+                        vb_st_s.root.set_visible(fx.stroke);
+                        vb_st_s.set_value_silent(fx.stroke_width as f64);
+                        col_st_s.set_rgba(&rgba_to_gdk(fx.stroke_color));
+                        p_stack.set_visible_child_name("fx");
+                    }
                 }
             }
 
@@ -1749,8 +1950,8 @@ pub fn build_main_window(
                     l_box.remove(&child);
                 }
 
-                for (idx, name, vis, locked, op, is_adj, has_fx, thumb_tex, mask_tex) in layers_meta {
-                    let row = GtkBox::new(Orientation::Horizontal, 5);
+                for (idx, name, vis, locked, _op, is_adj, has_fx, thumb_tex, mask_tex) in layers_meta {
+                    let row = GtkBox::new(Orientation::Horizontal, 6);
                     row.add_css_class("sadeem-layer-row");
                     if idx == active_idx {
                         row.add_css_class("sadeem-layer-row-active");
@@ -1760,7 +1961,8 @@ pub fn build_main_window(
                     let eye = ToggleButton::new();
                     eye.set_icon_name(if vis { "view-reveal-symbolic" } else { "view-conceal-symbolic" });
                     eye.set_active(vis);
-                    eye.add_css_class("flat");
+                    eye.add_css_class("sadeem-ghost-btn");
+                    eye.set_valign(Align::Center);
                     {
                         let st_v = st_rc.clone();
                         let cv_v = canvas.clone();
@@ -1778,25 +1980,25 @@ pub fn build_main_window(
                         });
                     }
 
-                    // Layer content thumbnail (clicking edits Layer Pixels or Adjustment sliders)
+                    // Layer 32px thumbnail
                     let thumb_btn = Button::new();
                     thumb_btn.add_css_class("flat");
                     thumb_btn.add_css_class("sadeem-thumb-frame");
+                    thumb_btn.set_valign(Align::Center);
                     if idx == active_idx && !editing_mask {
                         thumb_btn.add_css_class("sadeem-thumb-editing");
                     }
                     if let Some(ref tex) = thumb_tex {
-                        thumb_btn.set_child(Some(&image_from_texture(tex, 28)));
+                        thumb_btn.set_child(Some(&image_from_texture(tex, 32)));
                     } else {
                         let ic = Image::from_icon_name(ICON_ADJUSTMENT);
-                        ic.set_pixel_size(24);
+                        ic.set_pixel_size(22);
                         thumb_btn.set_child(Some(&ic));
                     }
                     {
                         let st_t = st_rc.clone();
                         let cv_t = canvas.clone();
                         let sy_t = call_sync_c.clone();
-                        let win_t = win_c.clone();
                         thumb_btn.connect_clicked(move |_| {
                             let mut s = st_t.borrow_mut();
                             s.doc.commit_overlays();
@@ -1805,20 +2007,18 @@ pub fn build_main_window(
                             drop(s);
                             cv_t.queue_draw();
                             sy_t();
-                            if is_adj {
-                                show_adjustment_dialog(&win_t, st_t.clone(), cv_t.clone(), sy_t.clone(), false);
-                            }
                         });
                     }
 
                     row.append(&eye);
                     row.append(&thumb_btn);
 
-                    // Optional Mask thumbnail (clicking enters Mask Editing mode!)
+                    // Optional Mask thumbnail (clicking edits mask)
                     if let Some(ref mtex) = mask_tex {
                         let mask_btn = Button::new();
                         mask_btn.add_css_class("flat");
                         mask_btn.add_css_class("sadeem-thumb-frame");
+                        mask_btn.set_valign(Align::Center);
                         mask_btn.set_tooltip_text(Some(tr(StrKey::LayerMask)));
                         if idx == active_idx && editing_mask {
                             mask_btn.add_css_class("sadeem-thumb-editing");
@@ -1839,52 +2039,192 @@ pub fn build_main_window(
                         row.append(&mask_btn);
                     }
 
-                    // Layer name + opacity + fx tag
-                    let tag = if has_fx { " fx" } else { "" };
-                    let name_btn = Button::with_label(&format!(
-                        "{name}{tag} ({}%)",
-                        (op * 100.0).round() as i32
-                    ));
-                    name_btn.add_css_class("flat");
-                    name_btn.set_hexpand(true);
-                    if let Some(lbl) = name_btn.child().and_then(|w| w.downcast::<Label>().ok()) {
-                        lbl.set_xalign(0.0);
-                        lbl.set_ellipsize(pango::EllipsizeMode::End);
-                    }
+                    // Layer name with inline double-click rename
+                    let name_stack = Stack::new();
+                    name_stack.set_hexpand(true);
+                    name_stack.set_valign(Align::Center);
+                    let name_lbl = Label::new(Some(&name));
+                    name_lbl.set_xalign(0.0);
+                    name_lbl.set_ellipsize(pango::EllipsizeMode::End);
+                    let rename_entry = Entry::new();
+                    rename_entry.set_text(&name);
+                    name_stack.add_named(&name_lbl, Some("lbl"));
+                    name_stack.add_named(&rename_entry, Some("edit"));
+                    name_stack.set_visible_child_name("lbl");
+
                     {
+                        let click = gtk4::GestureClick::new();
                         let st_s = st_rc.clone();
                         let cv_s = canvas.clone();
                         let sy_s = call_sync_c.clone();
-                        name_btn.connect_clicked(move |_| {
-                            let mut s = st_s.borrow_mut();
-                            s.doc.commit_overlays();
-                            s.doc.active_layer = idx;
-                            s.doc.editing_mask = false;
-                            drop(s);
-                            cv_s.queue_draw();
-                            sy_s();
+                        let ns_c = name_stack.clone();
+                        let re_c = rename_entry.clone();
+                        let orig_name = name.clone();
+                        click.connect_released(move |_, n_press, _, _| {
+                            if n_press == 2 {
+                                re_c.set_text(&orig_name);
+                                ns_c.set_visible_child_name("edit");
+                                re_c.grab_focus();
+                                re_c.select_region(0, -1);
+                            } else {
+                                let mut s = st_s.borrow_mut();
+                                s.doc.commit_overlays();
+                                s.doc.active_layer = idx;
+                                s.doc.editing_mask = false;
+                                drop(s);
+                                cv_s.queue_draw();
+                                sy_s();
+                            }
                         });
+                        name_lbl.add_controller(click);
                     }
-
-                    // Lock / Unlock button 🔒
-                    let lock_btn = ToggleButton::new();
-                    lock_btn.set_icon_name(if locked { ICON_LOCK } else { ICON_UNLOCK });
-                    lock_btn.set_active(locked);
-                    lock_btn.add_css_class("flat");
                     {
-                        let st_lk = st_rc.clone();
-                        let sy_lk = call_sync_c.clone();
-                        lock_btn.connect_toggled(move |b| {
-                            let mut s = st_lk.borrow_mut();
-                            s.doc.set_layer_locked(idx, b.is_active());
-                            s.mark_layers_dirty();
-                            drop(s);
-                            sy_lk();
+                        let st_rn = st_rc.clone();
+                        let sy_rn = call_sync_c.clone();
+                        let ns_c = name_stack.clone();
+                        rename_entry.connect_activate(move |e| {
+                            let new_n = e.text().trim().to_string();
+                            if !new_n.is_empty() {
+                                let mut s = st_rn.borrow_mut();
+                                s.doc.rename_layer(idx, new_n);
+                                s.mark_layers_dirty();
+                                drop(s);
+                                sy_rn();
+                            }
+                            ns_c.set_visible_child_name("lbl");
                         });
                     }
+                    {
+                        let ek = EventControllerKey::new();
+                        let ns_c = name_stack.clone();
+                        ek.connect_key_pressed(move |_, key, _, _| {
+                            if key == gdk::Key::Escape {
+                                ns_c.set_visible_child_name("lbl");
+                                return glib::Propagation::Stop;
+                            }
+                            glib::Propagation::Proceed
+                        });
+                        rename_entry.add_controller(ek);
+                    }
+                    row.append(&name_stack);
 
-                    row.append(&name_btn);
-                    row.append(&lock_btn);
+                    // Compact status tags (Adjust / Mask / fx / Locked)
+                    let mut tags: Vec<&str> = Vec::new();
+                    if is_adj {
+                        tags.push(tr(StrKey::LayerTagAdj));
+                    }
+                    if mask_tex.is_some() {
+                        tags.push(tr(StrKey::LayerTagMask));
+                    }
+                    if has_fx {
+                        tags.push("fx");
+                    }
+                    if locked {
+                        tags.push(tr(StrKey::LayerTagLocked));
+                    }
+                    if !tags.is_empty() {
+                        let t_lbl = Label::new(Some(&tags.join(", ")));
+                        t_lbl.add_css_class("sadeem-layer-tag");
+                        t_lbl.set_valign(Align::Center);
+                        row.append(&t_lbl);
+                    }
+
+                    // Right-click Layer Context Menu (Rename, Up, Down, Duplicate, Mask, Merge Down, Lock, Delete)
+                    let ctx_pop = Popover::new();
+                    ctx_pop.set_parent(&row);
+                    let ctx_box = GtkBox::new(Orientation::Vertical, 2);
+                    let add_ctx = |label: &str, f: Box<dyn Fn()>| {
+                        let b = Button::with_label(label);
+                        b.add_css_class("sadeem-ghost-btn");
+                        if let Some(l) = b.child().and_then(|w| w.downcast::<Label>().ok()) {
+                            l.set_xalign(0.0);
+                        }
+                        let p = ctx_pop.clone();
+                        b.connect_clicked(move |_| {
+                            p.popdown();
+                            f();
+                        });
+                        ctx_box.append(&b);
+                    };
+                    {
+                        let ns_c = name_stack.clone();
+                        let re_c = rename_entry.clone();
+                        add_ctx(tr(StrKey::RenameLayer), Box::new(move || {
+                            ns_c.set_visible_child_name("edit");
+                            re_c.grab_focus();
+                            re_c.select_region(0, -1);
+                        }));
+                    }
+                    {
+                        let st_u = st_rc.clone(); let cv_u = canvas.clone(); let sy_u = call_sync_c.clone();
+                        add_ctx(tr(StrKey::MoveLayerUp), Box::new(move || {
+                            let mut s = st_u.borrow_mut();
+                            if idx + 1 < s.doc.layers.len() && s.doc.move_layer(idx, idx + 1) {
+                                s.invalidate();
+                            }
+                            drop(s); cv_u.queue_draw(); sy_u();
+                        }));
+                    }
+                    {
+                        let st_d = st_rc.clone(); let cv_d = canvas.clone(); let sy_d = call_sync_c.clone();
+                        add_ctx(tr(StrKey::MoveLayerDown), Box::new(move || {
+                            let mut s = st_d.borrow_mut();
+                            if idx > 0 && s.doc.move_layer(idx, idx - 1) {
+                                s.invalidate();
+                            }
+                            drop(s); cv_d.queue_draw(); sy_d();
+                        }));
+                    }
+                    {
+                        let st_m = st_rc.clone(); let cv_m = canvas.clone(); let sy_m = call_sync_c.clone();
+                        add_ctx(tr(StrKey::MergeDown), Box::new(move || {
+                            let mut s = st_m.borrow_mut();
+                            if s.doc.merge_layer_down(idx) { s.invalidate(); }
+                            drop(s); cv_m.queue_draw(); sy_m();
+                        }));
+                    }
+                    {
+                        let st_lk = st_rc.clone(); let sy_lk = call_sync_c.clone();
+                        add_ctx(if locked { tr(StrKey::UnlockOriginal) } else { tr(StrKey::LayerTagLocked) }, Box::new(move || {
+                            let mut s = st_lk.borrow_mut();
+                            s.doc.set_layer_locked(idx, !locked);
+                            s.mark_layers_dirty();
+                            drop(s); sy_lk();
+                        }));
+                    }
+                    if mask_tex.is_some() {
+                        let st_im = st_rc.clone(); let cv_im = canvas.clone(); let sy_im = call_sync_c.clone();
+                        add_ctx(tr(StrKey::InvertMask), Box::new(move || {
+                            let mut s = st_im.borrow_mut();
+                            s.doc.active_layer = idx;
+                            if s.doc.invert_active_mask() { s.invalidate(); }
+                            drop(s); cv_im.queue_draw(); sy_im();
+                        }));
+                        let st_dm = st_rc.clone(); let cv_dm = canvas.clone(); let sy_dm = call_sync_c.clone();
+                        add_ctx(tr(StrKey::DeleteMask), Box::new(move || {
+                            let mut s = st_dm.borrow_mut();
+                            s.doc.active_layer = idx;
+                            if s.doc.remove_active_mask() { s.invalidate(); }
+                            drop(s); cv_dm.queue_draw(); sy_dm();
+                        }));
+                    }
+                    {
+                        let st_del = st_rc.clone(); let cv_del = canvas.clone(); let sy_del = call_sync_c.clone(); let w_del = win_c.clone();
+                        add_ctx(tr(StrKey::DeleteLayer), Box::new(move || {
+                            st_del.borrow_mut().doc.active_layer = idx;
+                            show_confirm_delete_layer_dialog(&w_del, st_del.clone(), cv_del.clone(), sy_del.clone());
+                        }));
+                    }
+                    ctx_pop.set_child(Some(&ctx_box));
+
+                    let rclick = gtk4::GestureClick::new();
+                    rclick.set_button(3);
+                    let pop_rc = ctx_pop.clone();
+                    rclick.connect_pressed(move |_, _, _, _| {
+                        pop_rc.popup();
+                    });
+                    row.add_controller(rclick);
+
                     l_box.append(&row);
                 }
             } else {
@@ -2810,7 +3150,15 @@ pub fn build_main_window(
         sb.add_controller(rc);
     }
 
-    // ---- Wire Layers SplitView & Photoshop Layer Controls ----
+    // ---- Wire Inspector Tabs (Layers | AI), Layer Opacity, 8 Inline Adjustments, and Live FX ----
+    for (idx, tab_name) in [(0usize, "layers"), (1, "ai")] {
+        let is_c = inspector_stack.clone();
+        insp_seg_btns[idx].connect_toggled(move |b| {
+            if b.is_active() {
+                is_c.set_visible_child_name(tab_name);
+            }
+        });
+    }
     {
         let sv = split_view.clone();
         btn_layers_toggle.connect_toggled(move |b| {
@@ -2835,11 +3183,18 @@ pub fn build_main_window(
     }
     {
         let get_t = active_tab.clone();
-        let win_c = window.clone();
         let sy_c = call_sync.clone();
         btn_add_adj.connect_clicked(move |_| {
             if let Some((st_rc, cv, _)) = get_t() {
-                show_adjustment_dialog(&win_c, st_rc, cv, sy_c.clone(), true);
+                let mut st = st_rc.borrow_mut();
+                st.doc.add_adjustment_layer(
+                    tr(StrKey::LightingAndColor),
+                    AdjustmentLayerParams::default(),
+                );
+                st.invalidate();
+                drop(st);
+                cv.queue_draw();
+                sy_c();
             }
         });
     }
@@ -2865,13 +3220,11 @@ pub fn build_main_window(
         });
     }
     {
-        let get_t = active_tab.clone();
-        let win_c = window.clone();
-        let sy_c = call_sync.clone();
+        let ps_c = props_stack.clone();
+        let sw_c = sw_fx_sh.clone();
         btn_fx.connect_clicked(move |_| {
-            if let Some((st_rc, cv, _)) = get_t() {
-                show_layer_fx_dialog(&win_c, st_rc, cv, sy_c.clone());
-            }
+            ps_c.set_visible_child_name("fx");
+            sw_c.grab_focus();
         });
     }
     {
@@ -2898,97 +3251,32 @@ pub fn build_main_window(
             }
         });
     }
-    {
-        let get_t = active_tab.clone();
-        let sy_c = call_sync.clone();
-        btn_l_up.connect_clicked(move |_| {
-            if let Some((st_rc, cv, _)) = get_t() {
-                let mut st = st_rc.borrow_mut();
-                let i = st.doc.active_layer;
-                if i + 1 < st.doc.layers.len() && st.doc.move_layer(i, i + 1) {
-                    st.invalidate();
-                }
-                drop(st);
-                cv.queue_draw();
-                sy_c();
-            }
-        });
-    }
-    {
-        let get_t = active_tab.clone();
-        let sy_c = call_sync.clone();
-        btn_l_down.connect_clicked(move |_| {
-            if let Some((st_rc, cv, _)) = get_t() {
-                let mut st = st_rc.borrow_mut();
-                let i = st.doc.active_layer;
-                if i > 0 && st.doc.move_layer(i, i - 1) {
-                    st.invalidate();
-                }
-                drop(st);
-                cv.queue_draw();
-                sy_c();
-            }
-        });
-    }
-    {
-        let get_t = active_tab.clone();
-        let sy_c = call_sync.clone();
-        btn_l_merge.connect_clicked(move |_| {
-            if let Some((st_rc, cv, _)) = get_t() {
-                let mut st = st_rc.borrow_mut();
-                let i = st.doc.active_layer;
-                if st.doc.merge_layer_down(i) {
-                    st.invalidate();
-                }
-                drop(st);
-                cv.queue_draw();
-                sy_c();
-            }
-        });
-    }
-    {
-        let get_t = active_tab.clone();
-        let sy_c = call_sync.clone();
-        btn_l_flat.connect_clicked(move |_| {
-            if let Some((st_rc, cv, _)) = get_t() {
-                let mut st = st_rc.borrow_mut();
-                st.doc.flatten_layers(tr(StrKey::BackgroundLayer));
-                st.invalidate();
-                drop(st);
-                cv.queue_draw();
-                sy_c();
-            }
-        });
-    }
-    {
-        let get_t = active_tab.clone();
-        let sync_f = syncing_ui.clone();
-        let sy_c = sync_ui.clone();
-        let drag_g = gtk4::GestureClick::new();
-        let get_t_p = active_tab.clone();
-        drag_g.connect_pressed(move |_, _, _, _| {
-            if let Some((st_rc, _, _)) = get_t_p() {
-                st_rc.borrow_mut().doc.begin_history_group();
-            }
-        });
-        let get_t_r = active_tab.clone();
-        let sy_r = sync_ui.clone();
-        drag_g.connect_released(move |_, _, _, _| {
-            if let Some((st_rc, _, _)) = get_t_r() {
-                st_rc.borrow_mut().doc.end_history_group();
-            }
-            sy_r();
-        });
-        layer_op_scale.add_controller(drag_g);
 
-        layer_op_scale.connect_value_changed(move |sc| {
-            if *sync_f.borrow() {
-                return;
-            }
+    // Layer Opacity ValueBar (1 drag = 1 Undo step)
+    {
+        let get_t_s = active_tab.clone();
+        let get_t_e = active_tab.clone();
+        let sy_e = call_sync.clone();
+        vb_layer_op.on_drag_hooks(
+            move || {
+                if let Some((st_rc, _, _)) = get_t_s() {
+                    st_rc.borrow_mut().doc.begin_history_group();
+                }
+            },
+            move || {
+                if let Some((st_rc, _, _)) = get_t_e() {
+                    st_rc.borrow_mut().doc.end_history_group();
+                }
+                sy_e();
+            },
+        );
+        let get_t = active_tab.clone();
+        let sy_c = call_sync.clone();
+        vb_layer_op.on_change(move |v| {
             if let Some((st_rc, cv, _)) = get_t() {
                 let mut st = st_rc.borrow_mut();
                 let i = st.doc.active_layer;
-                st.doc.set_layer_opacity(i, (sc.value() / 100.0) as f32);
+                st.doc.set_layer_opacity(i, (v / 100.0) as f32);
                 st.invalidate();
                 drop(st);
                 cv.queue_draw();
@@ -3010,6 +3298,188 @@ pub fn build_main_window(
                 st.invalidate();
                 drop(st);
                 cv.queue_draw();
+            }
+        });
+    }
+
+    // Wire 8 Inline Adjustment ValueBars + Reset (1 drag = 1 Undo step, Reset = 1 Undo step)
+    {
+        let apply_adj = {
+            let get_t = active_tab.clone();
+            let e = vb_adj_exp.clone();
+            let b = vb_adj_bri.clone();
+            let c = vb_adj_con.clone();
+            let s = vb_adj_sat.clone();
+            let w = vb_adj_wrm.clone();
+            let sh = vb_adj_sha.clone();
+            let hi = vb_adj_hig.clone();
+            let vg = vb_adj_vig.clone();
+            Rc::new(move || {
+                if let Some((st_rc, cv, _)) = get_t() {
+                    let params = AdjustmentLayerParams {
+                        exposure: e.value() as f32,
+                        brightness: (b.value() / 100.0) as f32,
+                        contrast: (c.value() / 100.0) as f32,
+                        saturation: (s.value() / 100.0) as f32,
+                        warmth: (w.value() / 100.0) as f32,
+                        shadows: (sh.value() / 100.0) as f32,
+                        highlights: (hi.value() / 100.0) as f32,
+                        vignette: (vg.value() / 100.0) as f32,
+                    };
+                    let mut st = st_rc.borrow_mut();
+                    st.doc.update_active_adjustment(params);
+                    st.invalidate();
+                    drop(st);
+                    cv.queue_draw();
+                }
+            })
+        };
+        for vb in [
+            &vb_adj_exp,
+            &vb_adj_bri,
+            &vb_adj_con,
+            &vb_adj_sat,
+            &vb_adj_wrm,
+            &vb_adj_sha,
+            &vb_adj_hig,
+            &vb_adj_vig,
+        ] {
+            let get_s = active_tab.clone();
+            let get_e = active_tab.clone();
+            let sy_e = call_sync.clone();
+            vb.on_drag_hooks(
+                move || {
+                    if let Some((st_rc, _, _)) = get_s() {
+                        st_rc.borrow_mut().doc.begin_history_group();
+                    }
+                },
+                move || {
+                    if let Some((st_rc, _, _)) = get_e() {
+                        st_rc.borrow_mut().doc.end_history_group();
+                    }
+                    sy_e();
+                },
+            );
+            let f = apply_adj.clone();
+            vb.on_change(move |_| f());
+        }
+        let get_r = active_tab.clone();
+        let sy_r = call_sync.clone();
+        btn_adj_reset.connect_clicked(move |_| {
+            if let Some((st_rc, cv, _)) = get_r() {
+                let mut st = st_rc.borrow_mut();
+                st.doc.seal_history_coalescing();
+                st.doc.update_active_adjustment(AdjustmentLayerParams::default());
+                st.doc.seal_history_coalescing();
+                st.invalidate();
+                drop(st);
+                cv.queue_draw();
+                sy_r();
+            }
+        });
+    }
+
+    // Wire 3 Inline Live Layer FX Controls + Reset (1 drag = 1 Undo step)
+    {
+        let apply_fx = {
+            let get_t = active_tab.clone();
+            let sync_f = syncing_ui.clone();
+            let sw_sh = sw_fx_sh.clone();
+            let vb_sh = vb_fx_sh.clone();
+            let col_sh = col_fx_sh.clone();
+            let sw_gl = sw_fx_gl.clone();
+            let vb_gl = vb_fx_gl.clone();
+            let col_gl = col_fx_gl.clone();
+            let sw_st = sw_fx_st.clone();
+            let vb_st = vb_fx_st.clone();
+            let col_st = col_fx_st.clone();
+            Rc::new(move || {
+                if *sync_f.borrow() {
+                    return;
+                }
+                if let Some((st_rc, cv, _)) = get_t() {
+                    let cur = st_rc
+                        .borrow()
+                        .doc
+                        .active_layer_ref()
+                        .map(|l| l.effects)
+                        .unwrap_or_default();
+                    let fx = LayerEffects {
+                        drop_shadow: sw_sh.is_active(),
+                        shadow_blur: vb_sh.value().round() as u32,
+                        shadow_color: gdk_to_rgba(col_sh.rgba()),
+                        outer_glow: sw_gl.is_active(),
+                        glow_radius: vb_gl.value().round() as u32,
+                        glow_color: gdk_to_rgba(col_gl.rgba()),
+                        stroke: sw_st.is_active(),
+                        stroke_width: vb_st.value().round() as u32,
+                        stroke_color: gdk_to_rgba(col_st.rgba()),
+                        ..cur
+                    };
+                    let mut st = st_rc.borrow_mut();
+                    st.doc.update_active_effects(fx);
+                    st.invalidate();
+                    drop(st);
+                    cv.queue_draw();
+                }
+            })
+        };
+
+        for (sw, vb, col) in [
+            (&sw_fx_sh, &vb_fx_sh, &col_fx_sh),
+            (&sw_fx_gl, &vb_fx_gl, &col_fx_gl),
+            (&sw_fx_st, &vb_fx_st, &col_fx_st),
+        ] {
+            let f1 = apply_fx.clone();
+            let vb_vis = vb.root.clone();
+            let sy_sw = call_sync.clone();
+            let sync_f = syncing_ui.clone();
+            sw.connect_active_notify(move |s| {
+                vb_vis.set_visible(s.is_active());
+                if *sync_f.borrow() {
+                    return;
+                }
+                f1();
+                sy_sw();
+            });
+            let f2 = apply_fx.clone();
+            let sy_c = call_sync.clone();
+            col.connect_rgba_notify(move |_| {
+                f2();
+                sy_c();
+            });
+            let get_s = active_tab.clone();
+            let get_e = active_tab.clone();
+            let sy_e = call_sync.clone();
+            vb.on_drag_hooks(
+                move || {
+                    if let Some((st_rc, _, _)) = get_s() {
+                        st_rc.borrow_mut().doc.begin_history_group();
+                    }
+                },
+                move || {
+                    if let Some((st_rc, _, _)) = get_e() {
+                        st_rc.borrow_mut().doc.end_history_group();
+                    }
+                    sy_e();
+                },
+            );
+            let f3 = apply_fx.clone();
+            vb.on_change(move |_| f3());
+        }
+
+        let get_r = active_tab.clone();
+        let sy_r = call_sync.clone();
+        btn_fx_reset.connect_clicked(move |_| {
+            if let Some((st_rc, cv, _)) = get_r() {
+                let mut st = st_rc.borrow_mut();
+                st.doc.seal_history_coalescing();
+                st.doc.update_active_effects(LayerEffects::default());
+                st.doc.seal_history_coalescing();
+                st.invalidate();
+                drop(st);
+                cv.queue_draw();
+                sy_r();
             }
         });
     }
@@ -3789,23 +4259,40 @@ pub fn build_main_window(
         }
     });
     add_window_action(&window, "add-adj-layer", {
-        let win_c = window.clone();
         let get_t = active_tab.clone();
         let sy_c = call_sync.clone();
+        let sv_c = split_view.clone();
+        let is_c = inspector_stack.clone();
+        let b_lay = insp_seg_btns[0].clone();
         move || {
+            sv_c.set_show_sidebar(true);
+            b_lay.set_active(true);
+            is_c.set_visible_child_name("layers");
             if let Some((st_rc, cv, _)) = get_t() {
-                show_adjustment_dialog(&win_c, st_rc, cv, sy_c.clone(), true);
+                let mut st = st_rc.borrow_mut();
+                st.doc.add_adjustment_layer(
+                    tr(StrKey::LightingAndColor),
+                    AdjustmentLayerParams::default(),
+                );
+                st.invalidate();
+                drop(st);
+                cv.queue_draw();
+                sy_c();
             }
         }
     });
     add_window_action(&window, "layer-fx", {
-        let win_c = window.clone();
-        let get_t = active_tab.clone();
-        let sy_c = call_sync.clone();
+        let sv_c = split_view.clone();
+        let is_c = inspector_stack.clone();
+        let ps_c = props_stack.clone();
+        let b_lay = insp_seg_btns[0].clone();
+        let sw_c = sw_fx_sh.clone();
         move || {
-            if let Some((st_rc, cv, _)) = get_t() {
-                show_layer_fx_dialog(&win_c, st_rc, cv, sy_c.clone());
-            }
+            sv_c.set_show_sidebar(true);
+            b_lay.set_active(true);
+            is_c.set_visible_child_name("layers");
+            ps_c.set_visible_child_name("fx");
+            sw_c.grab_focus();
         }
     });
     add_window_action(&window, "remove-bg", {
