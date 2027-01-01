@@ -214,66 +214,28 @@ pub fn build_main_window(
     let window = adw::ApplicationWindow::builder()
         .application(app)
         .title(tr(StrKey::AppTitle))
-        .default_width(1220)
-        .default_height(780)
+        .default_width(1366)
+        .default_height(768)
         .build();
     window.set_size_request(560, 480);
+    crate::theme::bind_theme_classes(&window);
 
     let toast_overlay = adw::ToastOverlay::new();
     let root_box = GtkBox::new(Orientation::Vertical, 0);
 
-    // ---- Header Bar ----
+    // ---- Single-Row Header Bar (48px, DESIGN.md §4) ----
     let header = adw::HeaderBar::new();
-    let title_widget = adw::WindowTitle::new(tr(StrKey::AppTitle), tr(StrKey::Untitled));
-    header.set_title_widget(Some(&title_widget));
+    header.add_css_class("sadeem-header");
 
-    let btn_new = Button::from_icon_name("document-new-symbolic");
-    btn_new.set_tooltip_text(Some(tr(StrKey::NewTab)));
-    let btn_open = Button::from_icon_name("document-open-symbolic");
-    btn_open.set_tooltip_text(Some(tr(StrKey::Open)));
-    let btn_insert_layer = Button::from_icon_name("insert-image-symbolic");
-    btn_insert_layer.set_tooltip_text(Some(tr(StrKey::ImportLayer)));
-    let btn_undo = Button::from_icon_name("edit-undo-symbolic");
-    btn_undo.set_tooltip_text(Some(tr(StrKey::Undo)));
-    let btn_redo = Button::from_icon_name("edit-redo-symbolic");
-    btn_redo.set_tooltip_text(Some(tr(StrKey::Redo)));
-
-    header.pack_start(&btn_new);
-    header.pack_start(&btn_open);
-    header.pack_start(&btn_insert_layer);
-    header.pack_start(&Separator::new(Orientation::Vertical));
-    header.pack_start(&btn_undo);
-    header.pack_start(&btn_redo);
-
-    let btn_save = Button::from_icon_name("document-save-symbolic");
-    btn_save.set_tooltip_text(Some(tr(StrKey::SaveProject)));
-    let btn_print = Button::from_icon_name("printer-symbolic");
-    btn_print.set_tooltip_text(Some(tr(StrKey::Print)));
-    let btn_export = Button::with_label(tr(StrKey::Export));
-    btn_export.set_tooltip_text(Some(tr(StrKey::ExportImage)));
-    btn_export.add_css_class("sadeem-primary-btn");
-
-    let btn_layers_toggle = ToggleButton::new();
-    btn_layers_toggle.set_icon_name("sidebar-show-right-symbolic");
-    btn_layers_toggle.set_tooltip_text(Some(tr(StrKey::Layers)));
-    btn_layers_toggle.set_active(true);
-
-    header.pack_end(&btn_layers_toggle);
-    header.pack_end(&btn_print);
-    header.pack_end(&btn_save);
-    header.pack_end(&btn_export);
-    root_box.append(&header);
-
-    // ---- Photoshop / Photopea Horizontal Menu Bar (Separate Side-by-Side Dropdown Menus!) ----
-    let menu_bar = GtkBox::new(Orientation::Horizontal, 2);
-    menu_bar.add_css_class("sadeem-menu-bar");
-
+    // Menus: File, Edit, Image, Layer, Select, Filters, View
     let sub_file = gio::Menu::new();
+    sub_file.append(Some(tr(StrKey::NewCanvas)), Some("win.new-canvas"));
     sub_file.append(Some(tr(StrKey::NewTab)), Some("win.new-tab"));
     sub_file.append(Some(tr(StrKey::Open)), Some("win.open-file"));
     sub_file.append(Some(tr(StrKey::ImportLayer)), Some("win.import-layer"));
     let sub_file_save = gio::Menu::new();
     sub_file_save.append(Some(tr(StrKey::SaveProject)), Some("win.save-project"));
+    sub_file_save.append(Some(tr(StrKey::SaveAs)), Some("win.save-as"));
     sub_file_save.append(Some(tr(StrKey::ExportImage)), Some("win.export-image"));
     sub_file_save.append(Some(tr(StrKey::Print)), Some("win.print-image"));
     sub_file.append_section(None, &sub_file_save);
@@ -281,23 +243,31 @@ pub fn build_main_window(
     let sub_edit = gio::Menu::new();
     sub_edit.append(Some(tr(StrKey::Undo)), Some("win.undo"));
     sub_edit.append(Some(tr(StrKey::Redo)), Some("win.redo"));
-    let sub_edit_sel = gio::Menu::new();
-    sub_edit_sel.append(Some(tr(StrKey::SelectAll)), Some("win.select-all"));
-    sub_edit_sel.append(Some(tr(StrKey::Deselect)), Some("win.deselect"));
-    sub_edit_sel.append(Some(tr(StrKey::InvertSelection)), Some("win.invert-sel"));
-    sub_edit.append_section(None, &sub_edit_sel);
 
     let sub_image = gio::Menu::new();
     sub_image.append(Some(tr(StrKey::ResizeAndSkew)), Some("win.resize-skew"));
     sub_image.append(Some(tr(StrKey::TransformLayer)), Some("win.transform-layer"));
+    sub_image.append(Some(tr(StrKey::RotateCW)), Some("win.rotate-cw"));
+    sub_image.append(Some(tr(StrKey::RotateCCW)), Some("win.rotate-ccw"));
     sub_image.append(Some(tr(StrKey::Rotate180)), Some("win.rotate-180"));
+    sub_image.append(Some(tr(StrKey::FlipH)), Some("win.flip-h"));
+    sub_image.append(Some(tr(StrKey::FlipV)), Some("win.flip-v"));
 
     let sub_layer = gio::Menu::new();
     sub_layer.append(Some(tr(StrKey::AddLayer)), Some("win.new-layer"));
     sub_layer.append(Some(tr(StrKey::DuplicateLayer)), Some("win.dup-layer"));
     sub_layer.append(Some(tr(StrKey::AddAdjustmentLayer)), Some("win.add-adj-layer"));
     sub_layer.append(Some(tr(StrKey::LayerEffects)), Some("win.layer-fx"));
-    sub_layer.append(Some(tr(StrKey::MergeDown)), Some("win.merge-down"));
+    sub_layer.append(Some(tr(StrKey::TransformLayer)), Some("win.transform-layer"));
+    let sub_layer_stack = gio::Menu::new();
+    sub_layer_stack.append(Some(tr(StrKey::MergeDown)), Some("win.merge-down"));
+    sub_layer_stack.append(Some(tr(StrKey::FlattenAll)), Some("win.flatten-all"));
+    sub_layer.append_section(None, &sub_layer_stack);
+
+    let sub_select = gio::Menu::new();
+    sub_select.append(Some(tr(StrKey::SelectAll)), Some("win.select-all"));
+    sub_select.append(Some(tr(StrKey::Deselect)), Some("win.deselect"));
+    sub_select.append(Some(tr(StrKey::InvertSelection)), Some("win.invert-sel"));
 
     let sub_filters = gio::Menu::new();
     sub_filters.append(Some(tr(StrKey::GaussianBlur)), Some("win.fx-blur"));
@@ -306,28 +276,30 @@ pub fn build_main_window(
     sub_filters.append(Some(tr(StrKey::Grayscale)), Some("win.fx-gray"));
     sub_filters.append(Some(tr(StrKey::Sepia)), Some("win.fx-sepia"));
 
-    let sub_ai = gio::Menu::new();
-    sub_ai.append(Some(tr(StrKey::RemoveBackground)), Some("win.remove-bg"));
-    sub_ai.append(Some(tr(StrKey::ToolMagicEraser)), Some("win.ai-magic-erase"));
-    sub_ai.append(Some(tr(StrKey::AiUpscaleTitle)), Some("win.ai-upscale"));
-    sub_ai.append(Some(tr(StrKey::AiBokehTitle)), Some("win.ai-bokeh"));
-    sub_ai.append(Some(tr(StrKey::ToolSmartSelect)), Some("win.ai-smart-select"));
-
     let sub_view = gio::Menu::new();
     sub_view.append(Some(tr(StrKey::ShowRulers)), Some("win.toggle-rulers"));
     sub_view.append(Some(tr(StrKey::ShowGrid)), Some("win.toggle-grid"));
     sub_view.append(Some(tr(StrKey::FitWindow)), Some("win.fit-window"));
+    sub_view.append(Some(tr(StrKey::ResetZoom)), Some("win.zoom-100"));
     let sub_view_about = gio::Menu::new();
     sub_view_about.append(Some(tr(StrKey::About)), Some("win.about"));
     sub_view.append_section(None, &sub_view_about);
 
+    let app_icon = Image::from_icon_name("org.sadeem.Paint");
+    app_icon.set_pixel_size(24);
+    app_icon.set_margin_start(4);
+    app_icon.set_margin_end(4);
+    header.pack_start(&app_icon);
+
+    let inline_menus_box = GtkBox::new(Orientation::Horizontal, 2);
+    let compact_root_menu = gio::Menu::new();
     for (label_key, model) in [
         (StrKey::MenuFile, &sub_file),
         (StrKey::MenuEdit, &sub_edit),
         (StrKey::MenuImage, &sub_image),
         (StrKey::MenuLayer, &sub_layer),
+        (StrKey::MenuSelect, &sub_select),
         (StrKey::MenuFilters, &sub_filters),
-        (StrKey::MenuAi, &sub_ai),
         (StrKey::View, &sub_view),
     ] {
         let mb = MenuButton::builder()
@@ -335,24 +307,77 @@ pub fn build_main_window(
             .menu_model(model)
             .has_frame(false)
             .build();
-        menu_bar.append(&mb);
+        inline_menus_box.append(&mb);
+        compact_root_menu.append_submenu(Some(tr(label_key)), model);
     }
-    root_box.append(&menu_bar);
+    header.pack_start(&inline_menus_box);
 
-    // ---- Custom 100%-Localized Compact Tab Strip (auto-hides with 1 doc; ZERO English "Close Tab"!) ----
+    let compact_menu_btn = MenuButton::builder()
+        .icon_name("open-menu-symbolic")
+        .menu_model(&compact_root_menu)
+        .has_frame(false)
+        .tooltip_text(tr(StrKey::AppTitle))
+        .visible(false)
+        .build();
+    header.pack_start(&compact_menu_btn);
+
+    // Center: Inline Document Tabs + '+' New Tab button (shrinks & scrolls cleanly)
     let tab_view = adw::TabView::new();
-    let tab_strip = GtkBox::new(Orientation::Horizontal, 6);
-    tab_strip.add_css_class("sadeem-tab-strip");
-    tab_strip.set_visible(false);
+    tab_view.add_css_class("sadeem-canvas-viewport");
+    let header_tabs_wrap = GtkBox::new(Orientation::Horizontal, 4);
+    header_tabs_wrap.set_halign(Align::Center);
+    header_tabs_wrap.set_valign(Align::Center);
+    let tab_strip = GtkBox::new(Orientation::Horizontal, 4);
     let tab_strip_scroll = ScrolledWindow::builder()
         .hscrollbar_policy(PolicyType::Automatic)
         .vscrollbar_policy(PolicyType::Never)
-        .propagate_natural_width(false)
+        .propagate_natural_width(true)
         .propagate_natural_height(true)
+        .max_content_width(420)
         .child(&tab_strip)
-        .visible(false)
         .build();
-    root_box.append(&tab_strip_scroll);
+    let btn_header_new_tab = Button::from_icon_name("list-add-symbolic");
+    btn_header_new_tab.add_css_class("sadeem-ghost-btn");
+    btn_header_new_tab.set_tooltip_text(Some(tr(StrKey::NewTab)));
+    header_tabs_wrap.append(&tab_strip_scroll);
+    header_tabs_wrap.append(&btn_header_new_tab);
+    header.set_title_widget(Some(&header_tabs_wrap));
+
+    // End (packed in reverse for pack_end): Layers toggle, Export (primary), AI Tools, Redo, Undo
+    let btn_undo = Button::from_icon_name("edit-undo-symbolic");
+    btn_undo.add_css_class("sadeem-ghost-btn");
+    btn_undo.set_tooltip_text(Some(&format!("{} (Ctrl+Z)", tr(StrKey::Undo))));
+    let btn_redo = Button::from_icon_name("edit-redo-symbolic");
+    btn_redo.add_css_class("sadeem-ghost-btn");
+    btn_redo.set_tooltip_text(Some(&format!("{} (Ctrl+Y)", tr(StrKey::Redo))));
+
+    let ai_hdr_inner = GtkBox::new(Orientation::Horizontal, 6);
+    let ai_hdr_ic = Image::from_icon_name(ICON_AI_STUDIO);
+    ai_hdr_ic.add_css_class("sadeem-accent-icon");
+    ai_hdr_inner.append(&ai_hdr_ic);
+    ai_hdr_inner.append(&Label::new(Some(tr(StrKey::AiStudioMenu))));
+    let btn_ai_header = Button::new();
+    btn_ai_header.set_child(Some(&ai_hdr_inner));
+    btn_ai_header.add_css_class("sadeem-secondary-btn");
+    btn_ai_header.set_tooltip_text(Some(tr(StrKey::AiStudioMenu)));
+
+    let btn_export = Button::with_label(tr(StrKey::Export));
+    btn_export.set_tooltip_text(Some(&format!("{} (Ctrl+Shift+E)", tr(StrKey::ExportImage))));
+    btn_export.add_css_class("sadeem-primary-btn");
+
+    let btn_layers_toggle = ToggleButton::new();
+    btn_layers_toggle.set_icon_name("sidebar-show-right-symbolic");
+    btn_layers_toggle.add_css_class("sadeem-ghost-btn");
+    btn_layers_toggle.set_tooltip_text(Some(tr(StrKey::Layers)));
+    btn_layers_toggle.set_active(true);
+
+    // pack_end places first-packed closest to window edge
+    header.pack_end(&btn_layers_toggle);
+    header.pack_end(&btn_export);
+    header.pack_end(&btn_ai_header);
+    header.pack_end(&btn_redo);
+    header.pack_end(&btn_undo);
+    root_box.append(&header);
 
     // ---- Responsive Scrollable Contextual Property Bar (never forces wide min window!) ----
     let context_bar = GtkBox::new(Orientation::Horizontal, 8);
@@ -579,7 +604,7 @@ pub fn build_main_window(
     sel_banner.add_css_class("sadeem-bottom-dock");
     sel_banner.set_halign(Align::Center);
     sel_banner.set_valign(Align::End);
-    sel_banner.set_margin_bottom(14);
+    sel_banner.set_margin_bottom(58);
     sel_banner.set_visible(false);
     let dock_spacer_l = GtkBox::new(Orientation::Horizontal, 0);
     dock_spacer_l.set_hexpand(true);
@@ -888,33 +913,78 @@ pub fn build_main_window(
     workspace.append(&split_view);
     root_box.append(&workspace);
 
-    // ---- Status Bar ----
-    let status_bar = GtkBox::new(Orientation::Horizontal, 12);
-    status_bar.add_css_class("sadeem-status-bar");
-    let lbl_cursor = Label::new(Some("0, 0 px"));
-    let lbl_dims = Label::new(Some("1280 × 720 px"));
-    let lbl_sel = Label::new(Some(""));
-    let st_spacer = GtkBox::new(Orientation::Horizontal, 0);
-    st_spacer.set_hexpand(true);
-    let lbl_zoom = Label::new(Some("100%"));
-    let zoom_scale = Scale::with_range(Orientation::Horizontal, 10.0, 800.0, 5.0);
-    zoom_scale.set_value(100.0);
-    zoom_scale.set_size_request(100, -1);
-    let btn_zoom_100 = Button::with_label(tr(StrKey::ResetZoom));
-    btn_zoom_100.add_css_class("flat");
-    let btn_zoom_fit = Button::with_label(tr(StrKey::FitWindow));
-    btn_zoom_fit.add_css_class("flat");
+    // ---- Floating Status Capsule (height 36px, DESIGN.md §8) ----
+    let status_capsule = GtkBox::new(Orientation::Horizontal, 6);
+    status_capsule.add_css_class("sadeem-status-capsule");
+    status_capsule.set_halign(Align::Center);
+    status_capsule.set_valign(Align::End);
+    status_capsule.set_margin_bottom(12);
 
-    status_bar.append(&lbl_cursor);
-    status_bar.append(&Separator::new(Orientation::Vertical));
-    status_bar.append(&lbl_dims);
-    status_bar.append(&lbl_sel);
-    status_bar.append(&st_spacer);
-    status_bar.append(&btn_zoom_fit);
-    status_bar.append(&btn_zoom_100);
-    status_bar.append(&zoom_scale);
-    status_bar.append(&lbl_zoom);
-    root_box.append(&status_bar);
+    let lbl_cursor = Label::new(Some("0, 0"));
+    lbl_cursor.add_css_class("sadeem-status-dim");
+    lbl_cursor.set_direction(gtk4::TextDirection::Ltr);
+
+    let lbl_dims = Label::new(Some("1280 × 720"));
+    lbl_dims.add_css_class("sadeem-status-dim");
+    lbl_dims.set_direction(gtk4::TextDirection::Ltr);
+
+    let lbl_sel = Label::new(Some(""));
+    lbl_sel.add_css_class("sadeem-status-dim");
+    lbl_sel.set_direction(gtk4::TextDirection::Ltr);
+    lbl_sel.set_visible(false);
+
+    let st_sep = GtkBox::new(Orientation::Vertical, 0);
+    st_sep.add_css_class("sadeem-status-sep");
+    st_sep.set_valign(Align::Center);
+
+    let btn_zoom_out = Button::with_label("−");
+    btn_zoom_out.add_css_class("sadeem-status-btn");
+    btn_zoom_out.set_tooltip_text(Some("Ctrl+-"));
+
+    let zoom_entry = Entry::new();
+    zoom_entry.set_text("100%");
+    zoom_entry.add_css_class("sadeem-zoom-entry");
+    zoom_entry.set_width_chars(5);
+    zoom_entry.set_max_width_chars(6);
+    gtk4::prelude::EditableExt::set_alignment(&zoom_entry, 0.5);
+    zoom_entry.set_direction(gtk4::TextDirection::Ltr);
+
+    let btn_zoom_in = Button::with_label("+");
+    btn_zoom_in.add_css_class("sadeem-status-btn");
+    btn_zoom_in.set_tooltip_text(Some("Ctrl++"));
+
+    let btn_zoom_fit = Button::with_label(tr(StrKey::FitWindow));
+    btn_zoom_fit.add_css_class("sadeem-status-btn");
+
+    status_capsule.append(&lbl_dims);
+    status_capsule.append(&lbl_sel);
+    status_capsule.append(&lbl_cursor);
+    status_capsule.append(&st_sep);
+    status_capsule.append(&btn_zoom_out);
+    status_capsule.append(&zoom_entry);
+    status_capsule.append(&btn_zoom_in);
+    status_capsule.append(&btn_zoom_fit);
+    canvas_overlay.add_overlay(&status_capsule);
+
+    // Zero-timer native AdwBreakpoints (< 900px compact menu, < 1100px collapsed overlay inspector)
+    {
+        let bp_900 = adw::Breakpoint::new(adw::BreakpointCondition::new_length(
+            adw::BreakpointConditionLengthType::MaxWidth,
+            900.0,
+            adw::LengthUnit::Px,
+        ));
+        bp_900.add_setter(&inline_menus_box, "visible", Some(&false.to_value()));
+        bp_900.add_setter(&compact_menu_btn, "visible", Some(&true.to_value()));
+        window.add_breakpoint(bp_900);
+
+        let bp_1100 = adw::Breakpoint::new(adw::BreakpointCondition::new_length(
+            adw::BreakpointConditionLengthType::MaxWidth,
+            1100.0,
+            adw::LengthUnit::Px,
+        ));
+        bp_1100.add_setter(&split_view, "collapsed", Some(&true.to_value()));
+        window.add_breakpoint(bp_1100);
+    }
 
     toast_overlay.set_child(Some(&root_box));
     window.set_content(Some(&toast_overlay));
@@ -949,7 +1019,6 @@ pub fn build_main_window(
         let get_tab = active_tab.clone();
         let syncing = syncing_ui.clone();
         let win_c = window.clone();
-        let title_w = title_widget.clone();
         let b_undo = btn_undo.clone();
         let b_redo = btn_redo.clone();
         let c1_btn = color1_btn.clone();
@@ -957,8 +1026,7 @@ pub fn build_main_window(
         let l_cur = lbl_cursor.clone();
         let l_dim = lbl_dims.clone();
         let l_sel = lbl_sel.clone();
-        let l_zoom = lbl_zoom.clone();
-        let z_scale = zoom_scale.clone();
+        let z_entry = zoom_entry.clone();
         let l_box = layers_list_box.clone();
         let lop_scale = layer_op_scale.clone();
         let b_dd = blend_dd.clone();
@@ -997,10 +1065,10 @@ pub fn build_main_window(
         let btn_dock_can_c = btn_dock_cancel.clone();
         let tv_tabs = tab_view.clone();
         let t_strip = tab_strip.clone();
-        let t_strip_scroll = tab_strip_scroll.clone();
         let tbtns_sync = tool_buttons_rc.clone();
         let call_sync_c = call_sync.clone();
-        let last_tabs_sig: Rc<RefCell<Vec<(usize, String, bool)>>> = Rc::new(RefCell::new(Vec::new()));
+        let last_tabs_sig: Rc<RefCell<Vec<(usize, String, bool, bool)>>> = Rc::new(RefCell::new(Vec::new()));
+        let tb_dirty_map = tabs.clone();
         let last_layers_sig: Rc<RefCell<(usize, u64, usize, bool)>> = Rc::new(RefCell::new((0, 0, usize::MAX, false)));
 
         Rc::new(move || {
@@ -1022,13 +1090,13 @@ pub fn build_main_window(
                 .and_then(|p| p.file_name())
                 .and_then(|n| n.to_str())
                 .unwrap_or(tr(StrKey::Untitled));
-            let sub = if st.doc.dirty {
-                format!("{fname} •")
+            let win_title = if st.doc.dirty {
+                format!("{fname} • — {}", tr(StrKey::AppTitle))
             } else {
-                fname.to_string()
+                format!("{fname} — {}", tr(StrKey::AppTitle))
             };
-            title_w.set_subtitle(&sub);
-            page.set_title(&sub);
+            win_c.set_title(Some(&win_title));
+            page.set_title(fname);
 
             b_undo.set_sensitive(st.doc.can_undo());
             b_redo.set_sensitive(st.doc.can_redo());
@@ -1037,25 +1105,29 @@ pub fn build_main_window(
             c2_btn.set_rgba(&rgba_to_gdk(st.color2));
 
             if let Some((cx, cy)) = st.cursor_doc_pos {
-                l_cur.set_text(&format!("{cx}, {cy} px"));
+                l_cur.set_text(&format!("{cx}, {cy}"));
             }
             if let Some((pw, ph)) = st.resize_preview {
-                l_dim.set_text(&format!("{pw} × {ph} px"));
+                l_dim.set_text(&format!("{pw} × {ph}"));
             } else {
-                l_dim.set_text(&format!("{} × {} px", st.doc.width, st.doc.height));
+                l_dim.set_text(&format!("{} × {}", st.doc.width, st.doc.height));
             }
             let has_sel = st.doc.selection.is_some();
             if let Some((_, _, sw, sh)) = st.doc.selection.as_ref().and_then(|s| s.bounds()) {
-                l_sel.set_text(&format!("|  {sw} × {sh} px"));
+                l_sel.set_text(&format!("({sw} × {sh})"));
+                l_sel.set_visible(true);
             } else if let Some((_, _, cw, ch)) = st.crop_rect {
-                l_sel.set_text(&format!("|  {cw} × {ch} px"));
+                l_sel.set_text(&format!("({cw} × {ch})"));
+                l_sel.set_visible(true);
             } else {
                 l_sel.set_text("");
+                l_sel.set_visible(false);
             }
 
             let zpct = (st.zoom * 100.0).round();
-            l_zoom.set_text(&format!("{}%", zpct as i32));
-            z_scale.set_value(zpct.clamp(10.0, 800.0));
+            if !z_entry.has_focus() {
+                z_entry.set_text(&format!("{}%", zpct as i32));
+            }
 
             // Sync left tool rail active button when switching tabs!
             let t = st.tool;
@@ -1123,44 +1195,65 @@ pub fn build_main_window(
             btn_sel_crp_c.set_visible(has_sel);
             sel_banner_c.set_visible(show_magic_dock || has_sel || has_crop || has_live_shape);
 
-            // Rebuild Custom 100%-Localized Compact Tab Strip ONLY when tab count, titles, or active tab changed!
+            // Rebuild inline Header Document Tabs ONLY when tab count, titles, dirty state, or active tab changed
             let n_pages = tv_tabs.n_pages();
-            let show_tabs = n_pages > 1;
             let sel_page = tv_tabs.selected_page();
-            let mut cur_tabs_sig: Vec<(usize, String, bool)> = Vec::with_capacity(n_pages as usize);
-            for pi in 0..n_pages {
-                let pg = tv_tabs.nth_page(pi);
-                let is_active = sel_page.as_ref().map(|s| s == &pg).unwrap_or(false);
-                cur_tabs_sig.push((pg.as_ptr() as usize, pg.title().to_string(), is_active));
+            let cur_page_ptr = page.as_ptr() as usize;
+            let cur_dirty = st.doc.dirty;
+            let mut cur_tabs_sig: Vec<(usize, String, bool, bool)> = Vec::with_capacity(n_pages as usize);
+            {
+                let map = tb_dirty_map.borrow();
+                for pi in 0..n_pages {
+                    let pg = tv_tabs.nth_page(pi);
+                    let ptr = pg.as_ptr() as usize;
+                    let is_active = sel_page.as_ref().map(|s| s == &pg).unwrap_or(false);
+                    let is_dirty = if ptr == cur_page_ptr {
+                        cur_dirty
+                    } else {
+                        map.get(&ptr)
+                            .and_then(|td| td.state.try_borrow().ok().map(|s| s.doc.dirty))
+                            .unwrap_or(false)
+                    };
+                    cur_tabs_sig.push((ptr, pg.title().to_string(), is_active, is_dirty));
+                }
             }
             if *last_tabs_sig.borrow() != cur_tabs_sig {
-                *last_tabs_sig.borrow_mut() = cur_tabs_sig;
-                t_strip.set_visible(show_tabs);
-                t_strip_scroll.set_visible(show_tabs);
+                *last_tabs_sig.borrow_mut() = cur_tabs_sig.clone();
                 while let Some(child) = t_strip.first_child() {
                     t_strip.remove(&child);
                 }
-                if show_tabs {
-                    for pi in 0..n_pages {
-                        let pg = tv_tabs.nth_page(pi);
-                        let is_active = sel_page.as_ref().map(|s| s == &pg).unwrap_or(false);
-                        let pill = GtkBox::new(Orientation::Horizontal, 4);
-                        pill.add_css_class("sadeem-tab-pill");
-                        if is_active {
-                            pill.add_css_class("sadeem-tab-pill-active");
-                        }
-                        let title_btn = Button::with_label(&pg.title());
-                        title_btn.add_css_class("flat");
-                        {
-                            let tv_c = tv_tabs.clone();
-                            let pg_c = pg.clone();
-                            title_btn.connect_clicked(move |_| {
-                                tv_c.set_selected_page(&pg_c);
-                            });
-                        }
+                for (pi, &(_, ref title_str, is_active, is_dirty)) in cur_tabs_sig.iter().enumerate() {
+                    let pg = tv_tabs.nth_page(pi as i32);
+                    let pill = GtkBox::new(Orientation::Horizontal, 6);
+                    pill.add_css_class("sadeem-header-tab");
+                    if is_active {
+                        pill.add_css_class("sadeem-header-tab-active");
+                    }
+                    if is_dirty {
+                        let dot = GtkBox::new(Orientation::Horizontal, 0);
+                        dot.add_css_class("sadeem-dirty-dot");
+                        dot.set_valign(Align::Center);
+                        dot.set_tooltip_text(Some(tr(StrKey::UnsavedTitle)));
+                        pill.append(&dot);
+                    }
+                    let title_btn = Button::with_label(title_str);
+                    title_btn.add_css_class("sadeem-header-tab-title");
+                    if let Some(lbl) = title_btn.child().and_then(|w| w.downcast::<Label>().ok()) {
+                        lbl.set_ellipsize(pango::EllipsizeMode::Middle);
+                        lbl.set_max_width_chars(18);
+                    }
+                    {
+                        let tv_c = tv_tabs.clone();
+                        let pg_c = pg.clone();
+                        title_btn.connect_clicked(move |_| {
+                            tv_c.set_selected_page(&pg_c);
+                        });
+                    }
+                    pill.append(&title_btn);
+                    if n_pages > 1 {
                         let close_btn = Button::from_icon_name("window-close-symbolic");
-                        close_btn.add_css_class("flat");
-                        close_btn.add_css_class("sadeem-tab-close");
+                        close_btn.add_css_class("sadeem-header-tab-close");
+                        close_btn.set_valign(Align::Center);
                         close_btn.set_tooltip_text(Some(tr(StrKey::CloseTab)));
                         {
                             let tv_c = tv_tabs.clone();
@@ -1171,10 +1264,9 @@ pub fn build_main_window(
                                 sy_c();
                             });
                         }
-                        pill.append(&title_btn);
                         pill.append(&close_btn);
-                        t_strip.append(&pill);
                     }
+                    t_strip.append(&pill);
                 }
             }
 
@@ -1378,19 +1470,17 @@ pub fn build_main_window(
     let update_cursor_lbl: Rc<dyn Fn(i32, i32)> = {
         let lc = lbl_cursor.clone();
         Rc::new(move |cx, cy| {
-            lc.set_text(&format!("{cx}, {cy} px"));
+            lc.set_text(&format!("{cx}, {cy}"));
         })
     };
     let update_zoom_ui: Rc<dyn Fn(f64)> = {
-        let lz = lbl_zoom.clone();
-        let zs = zoom_scale.clone();
+        let ze = zoom_entry.clone();
         let sync_z = syncing_ui.clone();
         Rc::new(move |z| {
             let zpct = (z * 100.0).round();
-            lz.set_text(&format!("{}%", zpct as i32));
-            if !*sync_z.borrow() {
+            if !*sync_z.borrow() && !ze.has_focus() {
                 *sync_z.borrow_mut() = true;
-                zs.set_value(zpct.clamp(10.0, 800.0));
+                ze.set_text(&format!("{}%", zpct as i32));
                 *sync_z.borrow_mut() = false;
             }
         })
@@ -2450,43 +2540,68 @@ pub fn build_main_window(
             }
         })
     };
+
+    // Header AI button opens Inspector (will switch to AI tab in C5; opens AI BG tool until then)
     {
-        let f = do_print.clone();
-        btn_print.connect_clicked(move |_| f());
+        let f_ai = open_ai_bg.clone();
+        btn_ai_header.connect_clicked(move |_| f_ai());
     }
 
-    // Zoom
+    // Header '+' new tab button
+    {
+        let mk = create_tab.clone();
+        btn_header_new_tab.connect_clicked(move |_| {
+            mk(Document::new(1280, 720, Rgba::WHITE, tr(StrKey::BackgroundLayer)));
+        });
+    }
+
+    // Status Capsule Zoom controls (−, editable %, +, Fit)
     {
         let get_t = active_tab.clone();
-        let sync_f = syncing_ui.clone();
-        let lbl_z = lbl_zoom.clone();
-        zoom_scale.connect_value_changed(move |sc| {
-            if *sync_f.borrow() {
-                return;
-            }
+        let sy_c = call_sync.clone();
+        btn_zoom_out.connect_clicked(move |_| {
             if let Some((st_rc, cv, _)) = get_t() {
                 let mut st = st_rc.borrow_mut();
                 st.user_panned_or_zoomed = true;
-                st.zoom = (sc.value() / 100.0).clamp(0.1, 32.0);
-                lbl_z.set_text(&format!("{}%", sc.value().round() as i32));
+                st.zoom = (st.zoom / 1.25).clamp(0.1, 32.0);
                 drop(st);
                 cv.queue_draw();
+                sy_c();
             }
         });
     }
     {
         let get_t = active_tab.clone();
         let sy_c = call_sync.clone();
-        btn_zoom_100.connect_clicked(move |_| {
+        btn_zoom_in.connect_clicked(move |_| {
             if let Some((st_rc, cv, _)) = get_t() {
                 let mut st = st_rc.borrow_mut();
                 st.user_panned_or_zoomed = true;
-                st.zoom = 1.0;
-                st.pan_x = 0.0;
-                st.pan_y = 0.0;
+                st.zoom = (st.zoom * 1.25).clamp(0.1, 32.0);
                 drop(st);
                 cv.queue_draw();
                 sy_c();
+            }
+        });
+    }
+    {
+        let get_t = active_tab.clone();
+        let sy_c = call_sync.clone();
+        zoom_entry.connect_activate(move |entry| {
+            let txt = entry.text();
+            let cleaned = txt.trim().trim_end_matches('%').trim();
+            if let Ok(pct) = cleaned.parse::<f64>() {
+                if let Some((st_rc, cv, _)) = get_t() {
+                    let mut st = st_rc.borrow_mut();
+                    st.user_panned_or_zoomed = true;
+                    st.zoom = (pct / 100.0).clamp(0.1, 32.0);
+                    drop(st);
+                    cv.queue_draw();
+                    sy_c();
+                }
+            }
+            if let Some(root) = entry.root().and_then(|r| r.downcast::<gtk4::Window>().ok()) {
+                gtk4::prelude::GtkWindowExt::set_focus(&root, gtk4::Widget::NONE);
             }
         });
     }
@@ -2495,8 +2610,9 @@ pub fn build_main_window(
         let sy_c = call_sync.clone();
         Rc::new(move || {
             if let Some((st_rc, cv, _)) = get_t() {
-                let vw = (cv.width() as f64 - 80.0).max(100.0);
-                let vh = (cv.height() as f64 - 80.0).max(100.0);
+                // Leave comfortable breathing room around tongue (top) and status capsule (bottom)
+                let vw = (cv.width() as f64 - 96.0).max(100.0);
+                let vh = (cv.height() as f64 - 136.0).max(100.0);
                 let mut st = st_rc.borrow_mut();
                 let zx = vw / st.doc.width.max(1) as f64;
                 let zy = vh / st.doc.height.max(1) as f64;
@@ -2637,10 +2753,6 @@ pub fn build_main_window(
             }
         })
     };
-    {
-        let s = do_save.clone();
-        btn_save.connect_clicked(move |_| s());
-    }
 
     let do_open = {
         let win_c = window.clone();
@@ -2699,20 +2811,10 @@ pub fn build_main_window(
             });
         })
     };
-    {
-        let o = do_open.clone();
-        btn_open.connect_clicked(move |_| o(false));
-    }
-    {
-        let o = do_open.clone();
-        btn_insert_layer.connect_clicked(move |_| o(true));
-    }
-
-    // New Canvas -> opens in a NEW TAB!
-    {
+    let open_new_canvas_dialog = {
         let win_c = window.clone();
         let mk_tab = create_tab.clone();
-        btn_new.connect_clicked(move |_| {
+        Rc::new(move || {
             let dlg = adw::Dialog::builder()
                 .title(tr(StrKey::NewCanvas))
                 .content_width(340)
@@ -2775,13 +2877,103 @@ pub fn build_main_window(
                 mk_ok(Document::new(nw, nh, bg, tr(StrKey::BackgroundLayer)));
             });
             dlg.present(Some(&win_c));
-        });
-    }
+        })
+    };
 
     // ---- Menu Actions ----
+    add_window_action(&window, "new-canvas", {
+        let f = open_new_canvas_dialog.clone();
+        move || f()
+    });
     add_window_action(&window, "new-tab", {
         let mk = create_tab.clone();
         move || mk(Document::new(1280, 720, Rgba::WHITE, tr(StrKey::BackgroundLayer)))
+    });
+    add_window_action(&window, "rotate-cw", {
+        let get_t = active_tab.clone();
+        let sy_c = call_sync.clone();
+        move || {
+            if let Some((st_rc, cv, _)) = get_t() {
+                let mut st = st_rc.borrow_mut();
+                st.doc.rotate_90_cw();
+                st.invalidate();
+                drop(st);
+                cv.queue_draw();
+                sy_c();
+            }
+        }
+    });
+    add_window_action(&window, "rotate-ccw", {
+        let get_t = active_tab.clone();
+        let sy_c = call_sync.clone();
+        move || {
+            if let Some((st_rc, cv, _)) = get_t() {
+                let mut st = st_rc.borrow_mut();
+                st.doc.rotate_90_ccw();
+                st.invalidate();
+                drop(st);
+                cv.queue_draw();
+                sy_c();
+            }
+        }
+    });
+    add_window_action(&window, "flip-h", {
+        let get_t = active_tab.clone();
+        let sy_c = call_sync.clone();
+        move || {
+            if let Some((st_rc, cv, _)) = get_t() {
+                let mut st = st_rc.borrow_mut();
+                st.doc.flip_horizontal();
+                st.invalidate();
+                drop(st);
+                cv.queue_draw();
+                sy_c();
+            }
+        }
+    });
+    add_window_action(&window, "flip-v", {
+        let get_t = active_tab.clone();
+        let sy_c = call_sync.clone();
+        move || {
+            if let Some((st_rc, cv, _)) = get_t() {
+                let mut st = st_rc.borrow_mut();
+                st.doc.flip_vertical();
+                st.invalidate();
+                drop(st);
+                cv.queue_draw();
+                sy_c();
+            }
+        }
+    });
+    add_window_action(&window, "flatten-all", {
+        let get_t = active_tab.clone();
+        let sy_c = call_sync.clone();
+        move || {
+            if let Some((st_rc, cv, _)) = get_t() {
+                let mut st = st_rc.borrow_mut();
+                st.doc.flatten_layers(tr(StrKey::BackgroundLayer));
+                st.invalidate();
+                drop(st);
+                cv.queue_draw();
+                sy_c();
+            }
+        }
+    });
+    add_window_action(&window, "zoom-100", {
+        let get_t = active_tab.clone();
+        let sy_c = call_sync.clone();
+        move || {
+            if let Some((st_rc, cv, _)) = get_t() {
+                let mut st = st_rc.borrow_mut();
+                st.user_panned_or_zoomed = true;
+                st.zoom = 1.0;
+                st.pan_x = 0.0;
+                st.pan_y = 0.0;
+                drop(st);
+                cv.queue_draw();
+                sy_c();
+            }
+        }
     });
     add_window_action(&window, "open-file", {
         let f = do_open.clone();

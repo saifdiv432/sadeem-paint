@@ -353,6 +353,31 @@ pub enum StrKey {
     ConfirmDeleteLayerTitle,
     ConfirmDeleteLayerBody,
     TextLayerPrefix,
+    // v7 Redesign (Phase C)
+    MenuSelect,
+    InspectorAi,
+    ResetAll,
+    LayerOpacity,
+    LayerTagAdj,
+    LayerTagMask,
+    LayerTagLocked,
+    MoreOptions,
+    AiLocalNote,
+    AiStart,
+    AiRun,
+    AiAdjust,
+    AiUpscaleVerb,
+    RenameLayer,
+    BlendDisabledAdjHint,
+    FxDisabledAdjHint,
+    FormatNotePng,
+    FormatNoteJpg,
+    FormatNoteWebp,
+    FormatNoteOra,
+    FormatNoteSvg,
+    FormatNotePdf,
+    ZoomHint,
+    EyedropperHint,
 }
 
 impl StrKey {
@@ -425,6 +450,7 @@ impl StrKey {
         StrKey::PdfDocument, StrKey::SvgDocument,
         StrKey::ConfirmDeleteLayerTitle, StrKey::ConfirmDeleteLayerBody,
         StrKey::TextLayerPrefix,
+        StrKey::MenuSelect, StrKey::InspectorAi, StrKey::ResetAll, StrKey::LayerOpacity, StrKey::LayerTagAdj, StrKey::LayerTagMask, StrKey::LayerTagLocked, StrKey::MoreOptions, StrKey::AiLocalNote, StrKey::AiStart, StrKey::AiRun, StrKey::AiAdjust, StrKey::AiUpscaleVerb, StrKey::RenameLayer, StrKey::BlendDisabledAdjHint, StrKey::FxDisabledAdjHint, StrKey::FormatNotePng, StrKey::FormatNoteJpg, StrKey::FormatNoteWebp, StrKey::FormatNoteOra, StrKey::FormatNoteSvg, StrKey::FormatNotePdf, StrKey::ZoomHint, StrKey::EyedropperHint,
     ];
 }
 
@@ -1687,6 +1713,125 @@ pub fn tr_lang(lang: Lang, key: StrKey) -> &'static str {
             "Text", "نص", "Texte", "Texto", "Text", "Metin",
             "Текст", "Texto", "Testo", "文本", "पाठ", "متن",
             "Teks", "Teks", "متن", "متن", "Matn", "Tekst",
+        ],        StrKey::MenuSelect => [
+            "Select", "تحديد", "Sélection", "Selección", "Auswahl", "Seçim",
+            "Выделение", "Seleção", "Selezione", "选择", "चयन", "انتخاب",
+            "Pilih", "Pilih", "انتخاب", "ټاکنه", "Tanlash", "Saýlamak",
+        ],
+        StrKey::InspectorAi => [
+            "AI", "الذكاء", "IA", "IA", "KI", "YZ",
+            "ИИ", "IA", "IA", "智能", "एआई", "مصنوعی ذہانت",
+            "AI", "AI", "هوش مصنوعی", "ځیرکتیا", "SI", "EA",
+        ],
+        StrKey::ResetAll => [
+            "Reset", "إعادة ضبط", "Réinitialiser", "Restablecer", "Zurücksetzen", "Sıfırla",
+            "Сбросить", "Repor", "Ripristina", "重置", "रीसेट", "ری سیٹ",
+            "Set semula", "Atur ulang", "بازنشانی", "بیا تنظیم", "Tiklash", "Nollamak",
+        ],
+        StrKey::LayerOpacity => [
+            "Layer Opacity", "عتامة الطبقة", "Opacité du calque", "Opacidad de capa", "Ebenendeckkraft", "Katman Opaklığı",
+            "Непрозрачность слоя", "Opacidade da camada", "Opacità livello", "图层不透明度", "परत अपारदर्शिता", "پرت کی شفافیت",
+            "Kelegapan Lapisan", "Opasitas Lapisan", "شفافیت لایه", "د طبقې روڼتیا", "Qatlam shaffofligi", "Gatlak durylygy",
+        ],
+        StrKey::LayerTagAdj => [
+            "Adjust", "تعديل", "Réglage", "Ajuste", "Anpassung", "Ayar",
+            "Коррекция", "Ajuste", "Regol.", "调整", "समायोजन", "ترمیم",
+            "Laras", "Sesuai", "تنظیم", "سمون", "Sozlama", "Sazlama",
+        ],
+        StrKey::LayerTagMask => [
+            "Mask", "قناع", "Masque", "Máscara", "Maske", "Maske",
+            "Маска", "Máscara", "Maschera", "蒙版", "मास्क", "ماسک",
+            "Topeng", "Masker", "ماسک", "ماسک", "Niqob", "Maska",
+        ],
+        StrKey::LayerTagLocked => [
+            "Locked", "مقفلة", "Verrouillé", "Bloqueada", "Gesperrt", "Kilitli",
+            "Заблокирован", "Bloqueada", "Bloccato", "已锁定", "लॉक", "مقفل",
+            "Dikunci", "Terkunci", "قفل‌شده", "قلف", "Qulflangan", "Gulplanan",
+        ],
+        StrKey::MoreOptions => [
+            "More", "المزيد", "Plus", "Más", "Mehr", "Daha fazla",
+            "Ещё", "Mais", "Altro", "更多", "अधिक", "مزید",
+            "Lagi", "Lainnya", "بیشتر", "نور", "Koʻproq", "Has köp",
+        ],
+        StrKey::AiLocalNote => [
+            "Runs on your device. Models download once.", "تعمل على جهازك. يُنزَّل النموذج مرة واحدة.", "Fonctionne sur votre appareil. Modèle téléchargé une fois.", "Funciona en tu dispositivo. El modelo se descarga una vez.", "Läuft lokal auf dem Gerät. Modelle werden einmal geladen.", "Cihazınızda çalışır. Modeller bir kez indirilir.",
+            "Работает на устройстве. Модель загружается один раз.", "Executa no dispositivo. Modelos transferidos uma vez.", "Funziona sul dispositivo. I modelli si scaricano una volta.", "在您的设备上运行，模型仅需下载一次。", "आपके डिवाइस पर चलता है। मॉडल एक बार डाउनलोड होते हैं।", "آپ کے آلے پر چلتا ہے۔ ماڈل ایک بار ڈاؤن لوڈ ہوتا ہے۔",
+            "Berjalan di peranti anda. Model dimuat turun sekali.", "Berjalan di perangkat Anda. Model diunduh sekali.", "روی دستگاه شما اجرا می‌شود. مدل فقط یک بار دانلود می‌شود.", "ستاسو پر وسیله کار کوي. ماډل یو ځل ډاونلوډ کېږي.", "Qurilmangizda ishlaydi. Modellar bir marta yuklanadi.", "Enjamyňyzda işleýär. Modeller bir gezek göçürilýär.",
+        ],
+        StrKey::AiStart => [
+            "Start", "ابدأ", "Démarrer", "Iniciar", "Starten", "Başlat",
+            "Начать", "Iniciar", "Avvia", "开始", "शुरू करें", "شروع کریں",
+            "Mula", "Mulai", "شروع", "پیل", "Boshlash", "Başlatmak",
+        ],
+        StrKey::AiRun => [
+            "Run", "تشغيل", "Exécuter", "Ejecutar", "Ausführen", "Çalıştır",
+            "Запустить", "Executar", "Esegui", "运行", "चलाएँ", "چلائیں",
+            "Jalankan", "Jalankan", "اجرا", "چالان", "Ishga tushirish", "Işletmek",
+        ],
+        StrKey::AiAdjust => [
+            "Adjust", "ضبط", "Régler", "Ajustar", "Anpassen", "Ayarla",
+            "Настроить", "Ajustar", "Regola", "调节", "समायोजित करें", "ترتیب دیں",
+            "Laras", "Atur", "تنظیم", "سمول", "Sozlash", "Sazlamak",
+        ],
+        StrKey::AiUpscaleVerb => [
+            "Upscale", "تكبير", "Agrandir", "Ampliar", "Vergrößern", "Büyüt",
+            "Увеличить", "Ampliar", "Ingrandisci", "放大", "बड़ा करें", "بڑا کریں",
+            "Besarkan", "Perbesar", "بزرگ‌نمایی", "لویول", "Kattalashtirish", "Ulaltmak",
+        ],
+        StrKey::RenameLayer => [
+            "Rename Layer", "إعادة تسمية الطبقة", "Renommer le calque", "Renombrar capa", "Ebene umbenennen", "Katmanı Yeniden Adlandır",
+            "Переименовать слой", "Renomear camada", "Rinomina livello", "重命名图层", "परत का नाम बदलें", "پرت کا نام بدلیں",
+            "Namakan Semula Lapisan", "Ubah Nama Lapisan", "تغییر نام لایه", "د طبقې نوم بدلول", "Qatlam nomini oʻzgartirish", "Gatlagyň adyny üýtgetmek",
+        ],
+        StrKey::BlendDisabledAdjHint => [
+            "Blend mode does not apply to adjustment layers", "وضع المزج لا ينطبق على طبقات التعديل", "Le mode de fusion ne s'applique pas aux calques de réglage", "El modo de fusión no se aplica a capas de ajuste", "Mischmodus gilt nicht für Anpassungsebenen", "Karışım modu ayar katmanlarına uygulanmaz",
+            "Режим наложения не применяется к корректирующим слоям", "O modo de mesclagem não se aplica a camadas de ajuste", "Il metodo di fusione non si applica ai livelli di regolazione", "混合模式不适用于调整图层", "ब्लेंड मोड समायोजन परतों पर लागू नहीं होता", "بلینڈ موڈ ایڈجسٹمنٹ پرتوں پر لاگو نہیں ہوتا",
+            "Mod adunan tidak terpakai pada lapisan pelarasan", "Mode campuran tidak berlaku untuk lapisan penyesuaian", "حالت ترکیب روی لایه تنظیم اعمال نمی‌شود", "د ګډولو حالت د سمون طبقو ته نه پلي کېږي", "Aralashtirish rejimi sozlash qatlamlariga taʼsir qilmaydi", "Gatyşdyrmak tertibi sazlama gatlaklaryna degişli däl",
+        ],
+        StrKey::FxDisabledAdjHint => [
+            "Layer effects do not apply to adjustment layers", "المؤثرات لا تنطبق على طبقات التعديل", "Les effets ne s'appliquent pas aux calques de réglage", "Los efectos no se aplican a capas de ajuste", "Ebeneneffekte gelten nicht für Anpassungsebenen", "Katman efektleri ayar katmanlarına uygulanmaz",
+            "Эффекты слоя не применяются к корректирующим слоям", "Os efeitos não se aplicam a camadas de ajuste", "Gli effetti non si applicano ai livelli di regolazione", "图层效果不适用于调整图层", "परत प्रभाव समायोजन परतों पर लागू नहीं होते", "پرت کے اثرات ایڈجسٹمنٹ پرتوں پر لاگو نہیں ہوتے",
+            "Kesan lapisan tidak terpakai pada lapisan pelarasan", "Efek lapisan tidak berlaku untuk lapisan penyesuaian", "افکت‌ها روی لایه تنظیم اعمال نمی‌شوند", "د طبقې اغېزې د سمون طبقو ته نه پلي کېږي", "Qatlam effektlari sozlash qatlamlariga taʼsir qilmaydi", "Gatlak effektleri sazlama gatlaklaryna degişli däl",
+        ],
+        StrKey::FormatNotePng => [
+            "Lossless, preserves transparency", "بلا فقدان، ويحفظ الشفافية", "Sans perte, conserve la transparence", "Sin pérdida, conserva la transparencia", "Verlustfrei, erhält Transparenz", "Kayıpsız, şeffaflığı korur",
+            "Без потерь, сохраняет прозрачность", "Sem perdas, preserva transparência", "Senza perdite, preserva la trasparenza", "无损压缩，保留透明度", "बिना गुणवत्ता हानि, पारदर्शिता सुरक्षित", "بغیر نقصان، شفافیت محفوظ رکھتا ہے",
+            "Tanpa kehilangan, kekalkan ketelusan", "Tanpa kompresi rugi, menjaga transparansi", "بدون افت کیفیت، با حفظ شفافیت", "بې له ضایع کېدو، روڼتیا ساتي", "Yoʻqotishsiz, shaffoflikni saqlaydi", "Ýitgisiz, durylygy saklaýar",
+        ],
+        StrKey::FormatNoteJpg => [
+            "Smaller file size, no transparency", "حجم أصغر، دون شفافية", "Fichier plus léger, sans transparence", "Tamaño menor, sin transparencia", "Kleinere Datei, ohne Transparenz", "Daha küçük boyut, şeffaflık yok",
+            "Меньший размер файла, без прозрачности", "Ficheiro menor, sem transparência", "File più leggero, senza trasparenza", "文件更小，不支持透明度", "छोटा फ़ाइल आकार, पारदर्शिता नहीं", "چھوٹا سائز، شفافیت کے بغیر",
+            "Saiz fail lebih kecil, tiada ketelusan", "Ukuran lebih kecil, tanpa transparansi", "حجم کمتر، بدون شفافیت", "کوچنی اندازه، بې روڼتیا", "Kichik hajm, shaffofliksiz", "Kiçi ölçeg, durylyksyz",
+        ],
+        StrKey::FormatNoteWebp => [
+            "Modern web format, smaller size", "صيغة ويب حديثة بحجم أصغر", "Format web moderne, plus léger", "Formato web moderno y ligero", "Modernes Webformat, kleine Datei", "Modern web biçimi, daha küçük boyut",
+            "Современный веб-формат, малый размер", "Formato web moderno e compacto", "Formato web moderno, dimensioni ridotte", "现代网页格式，体积更小", "आधुनिक वेब प्रारूप, छोटा आकार", "جدید ویب فارمیٹ، کم حجم",
+            "Format web moden, saiz lebih kecil", "Format web modern, ukuran kecil", "فرمت وب مدرن با حجم کمتر", "نوې وېب بڼه، کوچنی حجم", "Zamonaviy veb formati, kichik hajm", "Häzirki zaman web formaty, kiçi ölçeg",
+        ],
+        StrKey::FormatNoteOra => [
+            "Editable project with all layers & masks", "مشروع قابل للتعديل بكامل الطبقات والأقنعة", "Projet modifiable avec calques et masques", "Proyecto editable con capas y máscaras", "Bearbeitbares Projekt mit Ebenen & Masken", "Tüm katman ve maskelerle düzenlenebilir proje",
+            "Редактируемый проект со слоями и масками", "Projeto editável com camadas e máscaras", "Progetto modificabile con livelli e maschere", "保留全部图层和蒙版的可编辑项目", "सभी परतों और मास्क के साथ संपादन योग्य प्रोजेक्ट", "تمام پرتوں اور ماسک کے ساتھ قابل ترمیم پروجیکٹ",
+            "Projek boleh sunting dengan lapisan & topeng", "Proyek dapat diedit dengan lapisan & masker", "پروژه قابل ویرایش با همه لایه‌ها و ماسک‌ها", "د ټولو طبقو او ماسکونو سره د سمون وړ پروژه", "Barcha qatlam va niqoblar bilan tahrirlanuvchi loyiha", "Ähli gatlaklar we maskalar bilen üýtgedilýän taslama",
+        ],
+        StrKey::FormatNoteSvg => [
+            "Vector wrapper for web & print", "غلاف متجهي للويب والطباعة", "Conteneur vectoriel pour web et impression", "Contenedor vectorial para web e impresión", "Vektor-Container für Web & Druck", "Web ve baskı için vektör sarmalayıcı",
+            "Векторная обёртка для веба и печати", "Contentor vetorial para web e impressão", "Contenitore vettoriale per web e stampa", "适用于网页和印刷的矢量封装", "वेब और प्रिंट के लिए वेक्टर रैपर", "ویب اور پرنٹ کے لیے ویکٹر فارمیٹ",
+            "Pembungkus vektor untuk web & cetak", "Pembungkus vektor untuk web & cetak", "قالب برداری برای وب و چاپ", "د وېب او چاپ لپاره ویکتوري بڼه", "Veb va chop etish uchun vektor qobiq", "Web we çap üçin wektor gaby",
+        ],
+        StrKey::FormatNotePdf => [
+            "Document ready for sharing & printing", "مستند جاهز للمشاركة والطباعة", "Document prêt pour le partage et l'impression", "Documento listo para compartir e imprimir", "Dokument bereit zum Teilen & Drucken", "Paylaşım ve baskıya hazır belge",
+            "Документ готов к отправке и печати", "Documento pronto para partilha e impressão", "Documento pronto per condivisione e stampa", "适合分享和打印的文档格式", "साझा करने और प्रिंट के लिए तैयार दस्तावेज़", "شیئرنگ اور پرنٹ کے لیے تیار دستاویز",
+            "Dokumen sedia untuk dikongsi & dicetak", "Dokumen siap dibagikan & dicetak", "سند آماده اشتراک‌گذاری و چاپ", "د شریکولو او چاپ لپاره چمتو سند", "Ulashish va chop etishga tayyor hujjat", "Paýlaşmaga we çapa taýýar resminama",
+        ],
+        StrKey::ZoomHint => [
+            "Click to zoom in, right-click to zoom out", "انقر للتكبير، والنقر الأيمن للتصغير", "Cliquez pour zoomer, clic droit pour dézoomer", "Clic para acercar, clic derecho para alejar", "Klick zum Vergrößern, Rechtsklick zum Verkleinern", "Yakınlaştırmak için tıkla, uzaklaştırmak için sağ tıkla",
+            "Щелчок — приблизить, правый щелчок — отдалить", "Clique para ampliar, clique direito para reduzir", "Fai clic per ingrandire, clic destro per ridurre", "左键放大，右键缩小", "ज़ूम इन के लिए क्लिक, ज़ूम आउट के लिए राइट-क्लिक", "زوم ان کے لیے کلک، زوم آؤٹ کے لیے رائٹ کلک",
+            "Klik untuk zum masuk, klik kanan untuk zum keluar", "Klik untuk perbesar, klik kanan untuk perkecil", "کلیک برای بزرگ‌نمایی، راست‌کلیک برای کوچک‌نمایی", "د لویولو لپاره کلیک، د کوچني کولو لپاره ښی کلیک", "Kattalashtirish uchun bosing, kichiklashtirish uchun oʻng tugma", "Ulaltmak üçin basyň, kiçeltmek üçin sag basyň",
+        ],
+        StrKey::EyedropperHint => [
+            "Click canvas to pick color", "انقر على اللوحة لالتقاط اللون", "Cliquez sur le canevas pour prélever la couleur", "Haz clic en el lienzo para tomar un color", "Auf die Leinwand klicken, um Farbe aufzunehmen", "Renk seçmek için tuvale tıklayın",
+            "Нажмите на холст, чтобы выбрать цвет", "Clique na tela para escolher a cor", "Fai clic sulla tela per prelevare il colore", "点击画布吸取颜色", "रंग चुनने के लिए कैनवास पर क्लिक करें", "رنگ چننے کے لیے کینوس پر کلک کریں",
+            "Klik kanvas untuk pilih warna", "Klik kanvas untuk memilih warna", "برای انتخاب رنگ روی بوم کلیک کنید", "د رنګ اخیستلو لپاره پر کینوس کلیک وکړئ", "Rang tanlash uchun tuvalga bosing", "Reňk saýlamak üçin kenwasa basyň",
         ],
     };
     table[idx]

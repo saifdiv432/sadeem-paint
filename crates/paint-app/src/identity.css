@@ -1,0 +1,560 @@
+/* Sadeem OS Design Identity for sadeem-paint (DESIGN.md §2)
+ * Single source of truth for all UI colors, radii, spacing, typography, and motion.
+ * Dark & Light tokens are toggled via `.sadeem-dark` / `.sadeem-light` on the main window.
+ */
+
+/* ---- Dark Palette Tokens ---- */
+window.sadeem-dark,
+.sadeem-dark {
+    --sadeem-cv: #100E13;
+    --sadeem-s1: #1E1A23;
+    --sadeem-s2: #2A2531;
+    --sadeem-hover: #362F40;
+    --sadeem-sg: #453D51;
+    --sadeem-ln: rgba(240, 232, 246, 0.10);
+    --sadeem-tx: #F1ECF4;
+    --sadeem-t2: #ADA5B7;
+    --sadeem-t3: #948C9F;
+    --sadeem-ac: @accent_bg_color;
+    --sadeem-ai: color-mix(in srgb, @accent_bg_color 46%, white);
+    --sadeem-as: color-mix(in srgb, @accent_bg_color 70%, transparent);
+    --sadeem-glow: color-mix(in srgb, @accent_bg_color 17%, transparent);
+    --sadeem-shadow: rgba(0, 0, 0, 0.36);
+    --sadeem-shadow-soft: rgba(0, 0, 0, 0.24);
+}
+
+/* ---- Light Palette Tokens ---- */
+window.sadeem-light,
+.sadeem-light {
+    --sadeem-cv: #E4E0E8;
+    --sadeem-s1: #FCFBFD;
+    --sadeem-s2: #EFEBF3;
+    --sadeem-hover: #E4DEEA;
+    --sadeem-sg: #FFFFFF;
+    --sadeem-ln: rgba(40, 22, 52, 0.12);
+    --sadeem-tx: #211B28;
+    --sadeem-t2: #564E60;
+    --sadeem-t3: #696173;
+    --sadeem-ac: @accent_bg_color;
+    --sadeem-ai: @accent_bg_color;
+    --sadeem-as: color-mix(in srgb, @accent_bg_color 20%, transparent);
+    --sadeem-glow: color-mix(in srgb, @accent_bg_color 12%, transparent);
+    --sadeem-shadow: rgba(24, 14, 34, 0.18);
+    --sadeem-shadow-soft: rgba(24, 14, 34, 0.12);
+}
+
+/* ---- Typography & Base Window ---- */
+window.sadeem-paint-window {
+    font-family: "IBM Plex Sans Arabic", "IBM Plex Sans", sans-serif;
+    font-size: 13px;
+    background-color: var(--sadeem-cv);
+    color: var(--sadeem-tx);
+}
+
+.sadeem-tabular {
+    font-feature-settings: "tnum" 1;
+}
+
+/* ---- Focus Ring (Accent Ink) ---- */
+window.sadeem-paint-window button:focus-visible,
+window.sadeem-paint-window togglebutton:focus-visible,
+window.sadeem-paint-window menubutton > button:focus-visible,
+window.sadeem-paint-window entry:focus-within,
+window.sadeem-paint-window .sadeem-value-bar:focus-visible {
+    outline: 2px solid var(--sadeem-ai);
+    outline-offset: 1px;
+}
+
+/* ---- Buttons & Press Feedback (90ms scale 0.94) ---- */
+window.sadeem-paint-window button,
+window.sadeem-paint-window togglebutton,
+window.sadeem-paint-window menubutton > button {
+    border-radius: 12px;
+    transition: background-color 150ms ease, transform 90ms ease-out;
+}
+window.sadeem-paint-window button:active,
+window.sadeem-paint-window togglebutton:active {
+    transform: scale(0.94);
+}
+
+.sadeem-primary-btn {
+    background-color: var(--sadeem-ac);
+    background-image: none;
+    color: #FFFFFF;
+    border-radius: 12px;
+    font-weight: 600;
+    padding: 0 16px;
+    min-height: 32px;
+    border: none;
+    box-shadow: none;
+}
+.sadeem-primary-btn:hover {
+    background-color: color-mix(in srgb, var(--sadeem-ac) 86%, white);
+}
+.sadeem-primary-btn:active {
+    background-color: color-mix(in srgb, var(--sadeem-ac) 88%, black);
+}
+
+.sadeem-secondary-btn,
+.sadeem-pill-btn {
+    background-color: var(--sadeem-s2);
+    background-image: none;
+    color: var(--sadeem-tx);
+    border-radius: 12px;
+    padding: 0 12px;
+    min-height: 32px;
+    border: none;
+    box-shadow: none;
+}
+.sadeem-secondary-btn:hover,
+.sadeem-pill-btn:hover {
+    background-color: var(--sadeem-hover);
+}
+.sadeem-pill-btn > button {
+    background-color: var(--sadeem-s2);
+    background-image: none;
+    color: var(--sadeem-tx);
+    border-radius: 12px;
+    min-height: 32px;
+    padding: 0 12px;
+    border: none;
+    box-shadow: none;
+}
+.sadeem-pill-btn > button:hover {
+    background-color: var(--sadeem-hover);
+}
+
+.sadeem-ghost-btn {
+    background-color: transparent;
+    background-image: none;
+    color: var(--sadeem-tx);
+    border-radius: 10px;
+    min-height: 32px;
+    min-width: 32px;
+    padding: 0 8px;
+    border: none;
+    box-shadow: none;
+}
+.sadeem-ghost-btn:hover {
+    background-color: var(--sadeem-hover);
+}
+.sadeem-ghost-btn:disabled {
+    color: var(--sadeem-t3);
+    opacity: 0.55;
+}
+
+.sadeem-accent-icon {
+    color: var(--sadeem-ai);
+}
+
+/* ---- Single-Row HeaderBar (48px, s1) ---- */
+headerbar.sadeem-header {
+    min-height: 48px;
+    padding: 0 8px;
+    background-color: var(--sadeem-s1);
+    background-image: none;
+    color: var(--sadeem-tx);
+    border-bottom: 1px solid var(--sadeem-ln);
+    box-shadow: none;
+}
+
+headerbar.sadeem-header menubutton > button {
+    background-color: transparent;
+    background-image: none;
+    color: var(--sadeem-tx);
+    border-radius: 10px;
+    padding: 0 9px;
+    min-height: 32px;
+    font-weight: 500;
+    border: none;
+    box-shadow: none;
+}
+headerbar.sadeem-header menubutton > button:hover,
+headerbar.sadeem-header menubutton > button:checked {
+    background-color: var(--sadeem-hover);
+}
+
+.sadeem-header-tab {
+    border-radius: 10px;
+    padding: 0 6px 0 10px;
+    min-height: 32px;
+    background-color: transparent;
+    color: var(--sadeem-t2);
+    border: none;
+}
+.sadeem-header-tab:hover {
+    background-color: var(--sadeem-hover);
+    color: var(--sadeem-tx);
+}
+.sadeem-header-tab-active {
+    background-color: var(--sadeem-s2);
+    color: var(--sadeem-tx);
+    font-weight: 500;
+}
+.sadeem-header-tab-title {
+    min-height: 28px;
+    padding: 0 4px;
+    background: transparent;
+    border: none;
+    box-shadow: none;
+    color: inherit;
+}
+.sadeem-header-tab-close {
+    min-width: 22px;
+    min-height: 22px;
+    padding: 0;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--sadeem-t2);
+}
+.sadeem-header-tab-close:hover {
+    background-color: var(--sadeem-hover);
+    color: var(--sadeem-tx);
+}
+.sadeem-dirty-dot {
+    min-width: 6px;
+    min-height: 6px;
+    border-radius: 3px;
+    background-color: var(--sadeem-ai);
+}
+
+/* ---- Canvas Viewport + Nebula Glow ---- */
+.sadeem-canvas-viewport {
+    background-color: var(--sadeem-cv);
+    background-image: radial-gradient(560px 460px at 50% 50%, var(--sadeem-glow), transparent 72%);
+}
+
+/* ---- Floating Status Capsule (height 36px, radius 14px) ---- */
+.sadeem-status-capsule {
+    background-color: var(--sadeem-s1);
+    color: var(--sadeem-tx);
+    border: 1px solid var(--sadeem-ln);
+    border-radius: 14px;
+    min-height: 36px;
+    padding: 0 10px;
+    box-shadow: 0 10px 24px var(--sadeem-shadow-soft);
+}
+.sadeem-status-capsule label {
+    font-size: 12px;
+    font-feature-settings: "tnum" 1;
+}
+.sadeem-status-dim {
+    color: var(--sadeem-t2);
+}
+.sadeem-status-sep {
+    min-width: 1px;
+    min-height: 16px;
+    background-color: var(--sadeem-ln);
+    margin: 0 4px;
+}
+.sadeem-status-btn {
+    min-width: 28px;
+    min-height: 28px;
+    padding: 0 8px;
+    border-radius: 9px;
+    background: transparent;
+    color: var(--sadeem-tx);
+    border: none;
+    box-shadow: none;
+}
+.sadeem-status-btn:hover {
+    background-color: var(--sadeem-hover);
+}
+.sadeem-zoom-entry {
+    min-height: 26px;
+    min-width: 48px;
+    padding: 0 4px;
+    border-radius: 8px;
+    background-color: transparent;
+    border: 1px solid transparent;
+    color: var(--sadeem-tx);
+    font-size: 12px;
+    font-feature-settings: "tnum" 1;
+}
+.sadeem-zoom-entry:hover {
+    background-color: var(--sadeem-s2);
+}
+.sadeem-zoom-entry:focus-within {
+    background-color: var(--sadeem-s2);
+    border-color: var(--sadeem-ai);
+}
+
+/* ---- Tongue Surface (اللسان, height 48px, bottom radius 18px) ---- */
+.sadeem-tongue-shell {
+    color: var(--sadeem-s1);
+}
+.sadeem-tongue-body {
+    background-color: var(--sadeem-s1);
+    color: var(--sadeem-tx);
+    border-radius: 0 0 18px 18px;
+    min-height: 44px;
+    padding: 4px 12px 6px 12px;
+    box-shadow: 0 10px 20px var(--sadeem-shadow-soft);
+}
+.sadeem-tongue-done-badge {
+    min-width: 22px;
+    min-height: 22px;
+    border-radius: 11px;
+    background-color: var(--sadeem-ac);
+    color: #FFFFFF;
+}
+
+/* ---- Segmented Switcher (s2 track, sg active pill) ---- */
+.sadeem-segmented {
+    background-color: var(--sadeem-s2);
+    border-radius: 11px;
+    padding: 2px;
+}
+.sadeem-segmented-btn {
+    background-color: transparent;
+    background-image: none;
+    color: var(--sadeem-t2);
+    border-radius: 9px;
+    min-height: 28px;
+    padding: 0 10px;
+    border: none;
+    box-shadow: none;
+    font-weight: 500;
+}
+.sadeem-segmented-btn:hover {
+    color: var(--sadeem-tx);
+}
+.sadeem-segmented-btn:checked,
+.sadeem-segmented-btn-active {
+    background-color: var(--sadeem-sg);
+    color: var(--sadeem-tx);
+    font-weight: 600;
+    box-shadow: 0 1px 4px var(--sadeem-shadow-soft);
+}
+
+/* ---- Value Bar (شريط القيمة, 28-30px, radius 10px, fills with --sadeem-as) ---- */
+.sadeem-value-bar {
+    background-color: var(--sadeem-s2);
+    color: var(--sadeem-tx);
+    border-radius: 10px;
+    min-height: 28px;
+    overflow: hidden;
+}
+.sadeem-value-bar:hover {
+    background-color: var(--sadeem-hover);
+}
+.sadeem-value-bar-fill {
+    background-color: var(--sadeem-as);
+    border-radius: 0;
+}
+.sadeem-value-bar-name {
+    color: var(--sadeem-tx);
+    font-size: 12.5px;
+    font-weight: 500;
+}
+.sadeem-value-bar-num {
+    color: var(--sadeem-tx);
+    opacity: 0.80;
+    font-size: 12px;
+    font-feature-settings: "tnum" 1;
+}
+
+/* ---- Floating Tool Rail Island (48px wide, 6px pad, 18px radius) ---- */
+.sadeem-tool-rail {
+    background-color: var(--sadeem-s1);
+    color: var(--sadeem-tx);
+    border: 1px solid var(--sadeem-ln);
+    border-radius: 18px;
+    padding: 6px;
+    box-shadow: 0 14px 32px var(--sadeem-shadow-soft);
+}
+.sadeem-tool-btn {
+    min-width: 36px;
+    min-height: 36px;
+    padding: 0;
+    border-radius: 12px;
+    background-color: transparent;
+    background-image: none;
+    color: var(--sadeem-tx);
+    border: none;
+    box-shadow: none;
+}
+.sadeem-tool-btn:hover {
+    background-color: var(--sadeem-hover);
+}
+.sadeem-tool-btn:checked {
+    background-color: var(--sadeem-ac);
+    color: #FFFFFF;
+}
+.sadeem-rail-sep {
+    min-height: 1px;
+    background-color: var(--sadeem-ln);
+    margin: 3px 6px;
+}
+
+/* ---- Floating Inspector Island (288px wide, 8px pad, 18px radius) ---- */
+.sadeem-inspector,
+.sadeem-layers-panel {
+    background-color: var(--sadeem-s1);
+    color: var(--sadeem-tx);
+    border: 1px solid var(--sadeem-ln);
+    border-radius: 18px;
+    padding: 8px;
+    box-shadow: 0 14px 36px var(--sadeem-shadow-soft);
+}
+.sadeem-layer-row {
+    border-radius: 12px;
+    min-height: 44px;
+    padding: 0 6px;
+    margin: 1px 0;
+    background-color: transparent;
+}
+.sadeem-layer-row:hover {
+    background-color: var(--sadeem-hover);
+}
+.sadeem-layer-row-active {
+    background-color: var(--sadeem-as);
+}
+.sadeem-layer-tag {
+    font-size: 11px;
+    color: var(--sadeem-t2);
+}
+.sadeem-thumb-frame {
+    border-radius: 8px;
+    border: 1px solid var(--sadeem-ln);
+    padding: 0;
+    min-width: 32px;
+    min-height: 32px;
+}
+.sadeem-thumb-editing {
+    box-shadow: 0 0 0 2px var(--sadeem-ai);
+    border-radius: 8px;
+}
+.sadeem-ai-card {
+    background-color: var(--sadeem-s2);
+    border-radius: 12px;
+    padding: 10px;
+}
+.sadeem-fx-row {
+    background-color: var(--sadeem-s2);
+    border-radius: 12px;
+    padding: 6px 8px;
+}
+.sadeem-reset-link {
+    background: transparent;
+    border: none;
+    color: var(--sadeem-ai);
+    font-size: 12px;
+    font-weight: 500;
+    min-height: 24px;
+    padding: 0 8px;
+    border-radius: 8px;
+}
+.sadeem-reset-link:hover {
+    background-color: var(--sadeem-hover);
+}
+
+/* ---- Popovers & Menus (s1, 18px radius, crisp hairline) ---- */
+window.sadeem-paint-window popover > contents {
+    background-color: var(--sadeem-s1);
+    color: var(--sadeem-tx);
+    border: 1px solid var(--sadeem-ln);
+    border-radius: 18px;
+    padding: 8px;
+    box-shadow: 0 20px 48px var(--sadeem-shadow);
+}
+.sadeem-export-card {
+    min-width: 296px;
+}
+.sadeem-format-tile {
+    min-height: 32px;
+    border-radius: 10px;
+    background-color: var(--sadeem-s2);
+    color: var(--sadeem-tx);
+    font-weight: 500;
+    border: none;
+}
+.sadeem-format-tile:hover {
+    background-color: var(--sadeem-hover);
+}
+.sadeem-format-tile-active {
+    background-color: var(--sadeem-ac);
+    color: #FFFFFF;
+    font-weight: 600;
+}
+
+.sadeem-shape-tile {
+    min-width: 34px;
+    min-height: 34px;
+    padding: 4px;
+    border-radius: 10px;
+    background: transparent;
+    color: var(--sadeem-tx);
+}
+.sadeem-shape-tile:hover {
+    background-color: var(--sadeem-hover);
+}
+.sadeem-shape-tile-active {
+    background-color: var(--sadeem-ac);
+    color: #FFFFFF;
+}
+
+.sadeem-swatch-btn {
+    min-width: 28px;
+    min-height: 28px;
+    padding: 0;
+    border-radius: 9px;
+    border: 1px solid var(--sadeem-ln);
+}
+.sadeem-swatch-btn:hover {
+    border-color: var(--sadeem-ai);
+}
+.sadeem-color-well {
+    min-width: 24px;
+    min-height: 24px;
+    padding: 0;
+    border-radius: 8px;
+    border: 2px solid var(--sadeem-s1);
+    box-shadow: 0 0 0 1px var(--sadeem-ln);
+}
+.sadeem-color-well-active {
+    box-shadow: 0 0 0 2px var(--sadeem-ai);
+    border-radius: 8px;
+}
+
+/* ---- Legacy Context Bar (kept temporarily during C1, replaced by Tongue in C2) ---- */
+.sadeem-context-bar {
+    background-color: var(--sadeem-s1);
+    color: var(--sadeem-tx);
+    border-bottom: 1px solid var(--sadeem-ln);
+    padding: 5px 10px;
+}
+.sadeem-bottom-dock {
+    background-color: var(--sadeem-s1);
+    color: var(--sadeem-tx);
+    border: 1px solid var(--sadeem-ln);
+    border-radius: 14px;
+    padding: 6px 12px;
+    box-shadow: 0 12px 28px var(--sadeem-shadow);
+}
+.sadeem-ai-overlay-pill {
+    background-color: var(--sadeem-s1);
+    color: var(--sadeem-tx);
+    border: 1px solid var(--sadeem-ln);
+    border-radius: 18px;
+    padding: 10px 20px;
+    box-shadow: 0 14px 32px var(--sadeem-shadow);
+}
+
+/* ---- Dialogs (Section 16: radius 18, fields 10, 1 primary button) ---- */
+dialog.sadeem-dialog,
+.sadeem-dialog entry,
+.sadeem-dialog spinbutton,
+window.sadeem-paint-window entry,
+window.sadeem-paint-window spinbutton,
+window.sadeem-paint-window dropdown > button {
+    border-radius: 10px;
+}
+.sadeem-dim-text {
+    color: var(--sadeem-t2);
+    font-size: 12px;
+}
+.sadeem-muted-note {
+    color: var(--sadeem-t3);
+    font-size: 11px;
+}
