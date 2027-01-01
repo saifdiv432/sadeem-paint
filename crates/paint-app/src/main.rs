@@ -7,6 +7,8 @@ mod icons;
 mod state;
 mod text_render;
 mod theme;
+mod tongue;
+mod value_bar;
 mod window;
 
 use gtk4::gio;

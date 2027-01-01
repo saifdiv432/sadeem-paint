@@ -10,11 +10,13 @@ use crate::dialogs::{
 use crate::i18n::{is_rtl, tr, StrKey};
 use crate::icons::{
     self, shape_preview_svg, svg_icon, ICON_ADJUSTMENT, ICON_AI_STUDIO, ICON_BLUR_DROP, ICON_BRUSH,
-    ICON_CROP, ICON_DESELECT, ICON_ERASER, ICON_EYEDROPPER, ICON_FILL, ICON_FX, ICON_GRADIENT,
+    ICON_CROP, ICON_ERASER, ICON_EYEDROPPER, ICON_FILL, ICON_FX, ICON_GRADIENT,
     ICON_LOCK, ICON_MAGIC_ERASER, ICON_MAGIC_WAND, ICON_MASK, ICON_MOVE, ICON_SELECT_LASSO,
     ICON_SELECT_RECT, ICON_SHAPES, ICON_SMART_SELECT, ICON_STEP_STAMP, ICON_TEXT, ICON_UNLOCK,
 };
 use crate::state::{AppState, CropAspect, Tool};
+use crate::tongue::Tongue;
+use crate::value_bar::ValueBar;
 use gtk4::gdk;
 use gtk4::gio;
 use gtk4::glib;
@@ -379,37 +381,257 @@ pub fn build_main_window(
     header.pack_end(&btn_undo);
     root_box.append(&header);
 
-    // ---- Responsive Scrollable Contextual Property Bar (never forces wide min window!) ----
-    let context_bar = GtkBox::new(Orientation::Horizontal, 8);
-    context_bar.add_css_class("sadeem-context-bar");
+    // ---- Single Morphing Tongue (`اللسان`, DESIGN.md §5) replacing legacy options bar & bottom dock ----
+    let tongue = Tongue::new();
 
-    // 1. Brush picker
-    let brush_labels: Vec<&str> = SELECTABLE_BRUSHES.iter().map(|&b| brush_name(b)).collect();
-    let brush_dd = DropDown::new(Some(StringList::new(&brush_labels)), gtk4::Expression::NONE);
+    // Helper for building a segmented switcher pill
+    let make_seg = |labels: &[&str]| -> (GtkBox, Vec<ToggleButton>) {
+        let bx = GtkBox::new(Orientation::Horizontal, 2);
+        bx.add_css_class("sadeem-segmented");
+        bx.set_valign(Align::Center);
+        let mut btns = Vec::with_capacity(labels.len());
+        let mut head: Option<ToggleButton> = None;
+        for (i, &lbl) in labels.iter().enumerate() {
+            let tb = ToggleButton::with_label(lbl);
+            tb.add_css_class("sadeem-segmented-btn");
+            if let Some(ref h) = head {
+                tb.set_group(Some(h));
+            } else {
+                head = Some(tb.clone());
+            }
+            if i == 0 {
+                tb.set_active(true);
+            }
+            bx.append(&tb);
+            btns.push(tb);
+        }
+        (bx, btns)
+    };
 
-    // 2. Blur brush modes + strength
-    let blur_mode_dd = DropDown::new(
-        Some(StringList::new(&[
-            tr(StrKey::BlurGaussian),
-            tr(StrKey::BlurPixelate),
-            tr(StrKey::BlurSmudge),
-        ])),
-        gtk4::Expression::NONE,
-    );
-    let lbl_blur_str = Label::new(Some(tr(StrKey::Strength)));
-    let scale_blur_str = Scale::with_range(Orientation::Horizontal, 10.0, 100.0, 5.0);
-    scale_blur_str.set_value(65.0);
-    scale_blur_str.set_size_request(84, -1);
+    // 1. MOVE page: active layer dims + Transform Layer + Rotate CCW/CW + Flip H/V
+    let page_move = GtkBox::new(Orientation::Horizontal, 6);
+    page_move.set_valign(Align::Center);
+    let lbl_move_dims = Label::new(Some("1280 × 720"));
+    lbl_move_dims.add_css_class("sadeem-dim-text");
+    lbl_move_dims.set_direction(gtk4::TextDirection::Ltr);
+    let btn_transform_layer = Button::with_label(tr(StrKey::TransformLayer));
+    btn_transform_layer.add_css_class("sadeem-secondary-btn");
+    let move_sep = GtkBox::new(Orientation::Vertical, 0);
+    move_sep.add_css_class("sadeem-status-sep");
+    let btn_rot_ccw = Button::from_icon_name("object-rotate-left-symbolic");
+    btn_rot_ccw.add_css_class("sadeem-ghost-btn");
+    btn_rot_ccw.set_tooltip_text(Some(tr(StrKey::RotateCCW)));
+    let btn_rot_cw = Button::from_icon_name("object-rotate-right-symbolic");
+    btn_rot_cw.add_css_class("sadeem-ghost-btn");
+    btn_rot_cw.set_tooltip_text(Some(tr(StrKey::RotateCW)));
+    let btn_flip_h = Button::from_icon_name("object-flip-horizontal-symbolic");
+    btn_flip_h.add_css_class("sadeem-ghost-btn");
+    btn_flip_h.set_tooltip_text(Some(tr(StrKey::FlipH)));
+    let btn_flip_v = Button::from_icon_name("object-flip-vertical-symbolic");
+    btn_flip_v.add_css_class("sadeem-ghost-btn");
+    btn_flip_v.set_tooltip_text(Some(tr(StrKey::FlipV)));
+    page_move.append(&lbl_move_dims);
+    page_move.append(&btn_transform_layer);
+    page_move.append(&move_sep);
+    page_move.append(&btn_rot_ccw);
+    page_move.append(&btn_rot_cw);
+    page_move.append(&btn_flip_h);
+    page_move.append(&btn_flip_v);
+    tongue.add_tool_page("move", &page_move);
 
-    // 3. Visual Shapes Picker Popover (all 22 shapes with crisp SVG icons!) + Outline/Fill/Both + Thickness + Commit
+    // 2. CROP page: aspect segmented (Free, 1:1, 4:3, 16:9) + Cancel + Apply Crop
+    let page_crop = GtkBox::new(Orientation::Horizontal, 8);
+    page_crop.set_valign(Align::Center);
+    let (crop_seg_box, crop_seg_btns) =
+        make_seg(&[tr(StrKey::CropFree), tr(StrKey::CropSquare), "4:3", "16:9"]);
+    let btn_crop_cancel = Button::with_label(tr(StrKey::Cancel));
+    btn_crop_cancel.add_css_class("sadeem-ghost-btn");
+    let btn_apply_crop = Button::with_label(tr(StrKey::ApplyCrop));
+    btn_apply_crop.add_css_class("sadeem-primary-btn");
+    page_crop.append(&crop_seg_box);
+    page_crop.append(&btn_crop_cancel);
+    page_crop.append(&btn_apply_crop);
+    tongue.add_tool_page("crop", &page_crop);
+
+    // 3. SELECT page: segmented (Rect, Lasso, MagicWand, Smart) + Tolerance ValueBar + Mask + More popover
+    let page_select = GtkBox::new(Orientation::Horizontal, 8);
+    page_select.set_valign(Align::Center);
+    let (sel_seg_box, sel_seg_btns) = make_seg(&[
+        tr(StrKey::ToolSelectRect),
+        tr(StrKey::ToolSelectLasso),
+        tr(StrKey::ToolMagicWand),
+        tr(StrKey::ToolSmartSelect),
+    ]);
+    let vb_wand_tol = ValueBar::new(tr(StrKey::Tolerance), 0.0, 180.0, 2.0, 28.0, 0, "");
+    vb_wand_tol.set_width(140);
+    let lbl_smart_hint = Label::new(Some(tr(StrKey::AiSmartSelectHint)));
+    lbl_smart_hint.add_css_class("sadeem-dim-text");
+    let btn_sel_mask = Button::with_label(tr(StrKey::AddMaskFromSelection));
+    btn_sel_mask.add_css_class("sadeem-secondary-btn");
+    let btn_deselect = Button::with_label(tr(StrKey::Deselect));
+    btn_deselect.add_css_class("sadeem-ghost-btn");
+    let btn_sel_invert = Button::with_label(tr(StrKey::InvertSelection));
+    btn_sel_invert.add_css_class("sadeem-ghost-btn");
+    let btn_sel_to_layer = Button::with_label(tr(StrKey::CopyToNewLayer));
+    btn_sel_to_layer.add_css_class("sadeem-ghost-btn");
+    let btn_sel_crop = Button::with_label(tr(StrKey::Crop));
+    btn_sel_crop.add_css_class("sadeem-ghost-btn");
+    let btn_sel_ai_erase = Button::with_label(tr(StrKey::AiMagicEraseApply));
+    btn_sel_ai_erase.add_css_class("sadeem-ghost-btn");
+    let chk_trans_sel = CheckButton::with_label(tr(StrKey::TransparentSelection));
+
+    let sel_more_pop = Popover::new();
+    let sel_more_box = GtkBox::new(Orientation::Vertical, 4);
+    sel_more_box.append(&chk_trans_sel);
+    sel_more_box.append(&btn_sel_invert);
+    sel_more_box.append(&btn_deselect);
+    sel_more_box.append(&btn_sel_to_layer);
+    sel_more_box.append(&btn_sel_crop);
+    sel_more_box.append(&btn_sel_ai_erase);
+    sel_more_pop.set_child(Some(&sel_more_box));
+    let btn_sel_more = MenuButton::builder()
+        .label(tr(StrKey::MoreOptions))
+        .popover(&sel_more_pop)
+        .build();
+    btn_sel_more.add_css_class("sadeem-pill-btn");
+
+    page_select.append(&sel_seg_box);
+    page_select.append(&vb_wand_tol.root);
+    page_select.append(&lbl_smart_hint);
+    page_select.append(&btn_sel_mask);
+    page_select.append(&btn_sel_more);
+    tongue.add_tool_page("select", &page_select);
+
+    // 4. BRUSH page: 3-column Brush Kind grid popover + Size ValueBar + Opacity ValueBar
+    let page_brush = GtkBox::new(Orientation::Horizontal, 8);
+    page_brush.set_valign(Align::Center);
+    let brush_kinds_pop = Popover::new();
+    let brush_kinds_grid = Grid::new();
+    brush_kinds_grid.set_row_spacing(4);
+    brush_kinds_grid.set_column_spacing(4);
+    let mut brush_tile_btns: Vec<(BrushKind, Button)> = Vec::new();
+    for (i, &bk) in SELECTABLE_BRUSHES.iter().enumerate() {
+        let b = Button::with_label(brush_name(bk));
+        b.add_css_class("sadeem-format-tile");
+        b.set_hexpand(true);
+        brush_kinds_grid.attach(&b, (i % 3) as i32, (i / 3) as i32, 1, 1);
+        brush_tile_btns.push((bk, b));
+    }
+    brush_kinds_pop.set_child(Some(&brush_kinds_grid));
+    let brush_picker_btn = MenuButton::builder()
+        .label(brush_name(BrushKind::Brush))
+        .popover(&brush_kinds_pop)
+        .build();
+    brush_picker_btn.add_css_class("sadeem-pill-btn");
+    let vb_brush_size = ValueBar::new(tr(StrKey::Size), 1.0, 200.0, 1.0, 8.0, 0, " px");
+    vb_brush_size.set_width(146);
+    let vb_brush_op = ValueBar::new(tr(StrKey::Opacity), 5.0, 100.0, 1.0, 100.0, 0, "%");
+    vb_brush_op.set_width(136);
+    page_brush.append(&brush_picker_btn);
+    page_brush.append(&vb_brush_size.root);
+    page_brush.append(&vb_brush_op.root);
+    tongue.add_tool_page("brush", &page_brush);
+
+    // 5. ERASER page: segmented (Eraser | Magic Eraser) + Size ValueBar + Opacity OR Smart Erase/Clear
+    let page_eraser = GtkBox::new(Orientation::Horizontal, 8);
+    page_eraser.set_valign(Align::Center);
+    let (eraser_seg_box, eraser_seg_btns) =
+        make_seg(&[tr(StrKey::ToolEraser), tr(StrKey::ToolMagicEraser)]);
+    let vb_eraser_size = ValueBar::new(tr(StrKey::Size), 1.0, 200.0, 1.0, 16.0, 0, " px");
+    vb_eraser_size.set_width(138);
+    let vb_eraser_op = ValueBar::new(tr(StrKey::Opacity), 5.0, 100.0, 1.0, 100.0, 0, "%");
+    vb_eraser_op.set_width(128);
+    let btn_ai_erase_clear = Button::with_label(tr(StrKey::AiMagicEraseClear));
+    btn_ai_erase_clear.add_css_class("sadeem-ghost-btn");
+    let btn_ai_erase_apply = Button::with_label(tr(StrKey::AiMagicEraseApply));
+    btn_ai_erase_apply.add_css_class("sadeem-primary-btn");
+    page_eraser.append(&eraser_seg_box);
+    page_eraser.append(&vb_eraser_size.root);
+    page_eraser.append(&vb_eraser_op.root);
+    page_eraser.append(&btn_ai_erase_clear);
+    page_eraser.append(&btn_ai_erase_apply);
+    tongue.add_tool_page("eraser", &page_eraser);
+
+    // 6. BLUR page: segmented (Gaussian, Pixelate, Smudge) + Size ValueBar + Strength ValueBar
+    let page_blur = GtkBox::new(Orientation::Horizontal, 8);
+    page_blur.set_valign(Align::Center);
+    let (blur_seg_box, blur_seg_btns) = make_seg(&[
+        tr(StrKey::BlurGaussian),
+        tr(StrKey::BlurPixelate),
+        tr(StrKey::BlurSmudge),
+    ]);
+    let vb_blur_size = ValueBar::new(tr(StrKey::Size), 1.0, 200.0, 1.0, 24.0, 0, " px");
+    vb_blur_size.set_width(132);
+    let vb_blur_str = ValueBar::new(tr(StrKey::Strength), 10.0, 100.0, 5.0, 65.0, 0, "%");
+    vb_blur_str.set_width(128);
+    page_blur.append(&blur_seg_box);
+    page_blur.append(&vb_blur_size.root);
+    page_blur.append(&vb_blur_str.root);
+    tongue.add_tool_page("blur", &page_blur);
+
+    // 7. FILL page: segmented (Bucket, Gradient) + Tolerance ValueBar OR Gradient Kind segmented
+    let page_fill = GtkBox::new(Orientation::Horizontal, 8);
+    page_fill.set_valign(Align::Center);
+    let (fill_seg_box, fill_seg_btns) =
+        make_seg(&[tr(StrKey::ToolFill), tr(StrKey::ToolGradient)]);
+    let vb_fill_tol = ValueBar::new(tr(StrKey::Tolerance), 0.0, 180.0, 2.0, 28.0, 0, "");
+    vb_fill_tol.set_width(140);
+    let (grad_seg_box, grad_seg_btns) =
+        make_seg(&[tr(StrKey::GradientLinear), tr(StrKey::GradientRadial)]);
+    page_fill.append(&fill_seg_box);
+    page_fill.append(&vb_fill_tol.root);
+    page_fill.append(&grad_seg_box);
+    tongue.add_tool_page("fill", &page_fill);
+
+    // 8. TEXT page: Entry + Font dropdown + Size ValueBar + B/I/U + More(OpaqueBg) + Commit
+    let page_text = GtkBox::new(Orientation::Horizontal, 6);
+    page_text.set_valign(Align::Center);
+    let text_entry = Entry::new();
+    text_entry.set_placeholder_text(Some(tr(StrKey::TextPlaceholder)));
+    text_entry.set_width_chars(14);
+    let system_fonts = Rc::new(collect_system_fonts());
+    let font_refs: Vec<&str> = system_fonts.iter().map(|s| s.as_str()).collect();
+    let font_dd = DropDown::new(Some(StringList::new(&font_refs)), gtk4::Expression::NONE);
+    font_dd.set_size_request(120, -1);
+    let vb_font_size = ValueBar::new(tr(StrKey::Size), 8.0, 240.0, 2.0, 32.0, 0, " pt");
+    vb_font_size.set_width(118);
+    let tgl_bold = ToggleButton::with_label("B");
+    tgl_bold.add_css_class("sadeem-ghost-btn");
+    tgl_bold.set_tooltip_text(Some(tr(StrKey::Bold)));
+    let tgl_italic = ToggleButton::with_label("I");
+    tgl_italic.add_css_class("sadeem-ghost-btn");
+    tgl_italic.set_tooltip_text(Some(tr(StrKey::Italic)));
+    let tgl_underline = ToggleButton::with_label("U");
+    tgl_underline.add_css_class("sadeem-ghost-btn");
+    tgl_underline.set_tooltip_text(Some(tr(StrKey::Underline)));
+    let chk_text_bg = CheckButton::with_label(tr(StrKey::TextOpaqueBg));
+    let text_more_pop = Popover::new();
+    text_more_pop.set_child(Some(&chk_text_bg));
+    let btn_text_more = MenuButton::builder()
+        .icon_name("view-more-symbolic")
+        .popover(&text_more_pop)
+        .tooltip_text(tr(StrKey::MoreOptions))
+        .build();
+    btn_text_more.add_css_class("sadeem-ghost-btn");
+    let btn_place_text = Button::with_label(tr(StrKey::TextApply));
+    btn_place_text.add_css_class("sadeem-primary-btn");
+    page_text.append(&text_entry);
+    page_text.append(&font_dd);
+    page_text.append(&vb_font_size.root);
+    page_text.append(&tgl_bold);
+    page_text.append(&tgl_italic);
+    page_text.append(&tgl_underline);
+    page_text.append(&btn_text_more);
+    page_text.append(&btn_place_text);
+    tongue.add_tool_page("text", &page_text);
+
+    // 9. SHAPE page: 22-shape grid popover + fill mode segmented + Size ValueBar + More(outline style) + Cancel/Commit
+    let page_shape = GtkBox::new(Orientation::Horizontal, 6);
+    page_shape.set_valign(Align::Center);
     let shapes_popover = Popover::new();
     let shapes_grid = Grid::new();
     shapes_grid.set_row_spacing(4);
     shapes_grid.set_column_spacing(4);
-    shapes_grid.set_margin_top(8);
-    shapes_grid.set_margin_bottom(8);
-    shapes_grid.set_margin_start(8);
-    shapes_grid.set_margin_end(8);
     let mut shape_tile_btns: Vec<(ShapeKind, Button)> = Vec::new();
     for (i, &sk) in ShapeKind::ALL.iter().enumerate() {
         let b = Button::new();
@@ -426,16 +648,13 @@ pub fn build_main_window(
         .popover(&shapes_popover)
         .build();
     shape_picker_btn.add_css_class("sadeem-pill-btn");
-
-    // Outline / Filled / Outline+Fill mode dropdown (crystal clear!)
-    let shape_mode_dd = DropDown::new(
-        Some(StringList::new(&[
-            tr(StrKey::ShapeOutlineOnly),
-            tr(StrKey::ShapeFillOnly),
-            tr(StrKey::ShapeBoth),
-        ])),
-        gtk4::Expression::NONE,
-    );
+    let (shape_mode_seg, shape_mode_btns) = make_seg(&[
+        tr(StrKey::ShapeOutlineOnly),
+        tr(StrKey::ShapeFillOnly),
+        tr(StrKey::ShapeBoth),
+    ]);
+    let vb_shape_size = ValueBar::new(tr(StrKey::Size), 1.0, 200.0, 1.0, 4.0, 0, " px");
+    vb_shape_size.set_width(120);
     let outline_style_dd = DropDown::new(
         Some(StringList::new(&[
             tr(StrKey::OutlineSolid),
@@ -444,206 +663,100 @@ pub fn build_main_window(
         ])),
         gtk4::Expression::NONE,
     );
+    let shape_more_pop = Popover::new();
+    let shape_more_box = GtkBox::new(Orientation::Vertical, 6);
+    shape_more_box.append(&Label::new(Some(tr(StrKey::Outline))));
+    shape_more_box.append(&outline_style_dd);
+    shape_more_pop.set_child(Some(&shape_more_box));
+    let btn_shape_more = MenuButton::builder()
+        .icon_name("view-more-symbolic")
+        .popover(&shape_more_pop)
+        .tooltip_text(tr(StrKey::MoreOptions))
+        .build();
+    btn_shape_more.add_css_class("sadeem-ghost-btn");
+    let btn_shape_cancel = Button::with_label(tr(StrKey::Cancel));
+    btn_shape_cancel.add_css_class("sadeem-ghost-btn");
     let btn_commit_shape = Button::with_label(tr(StrKey::CommitShape));
     btn_commit_shape.add_css_class("sadeem-primary-btn");
+    page_shape.append(&shape_picker_btn);
+    page_shape.append(&shape_mode_seg);
+    page_shape.append(&vb_shape_size.root);
+    page_shape.append(&btn_shape_more);
+    page_shape.append(&btn_shape_cancel);
+    page_shape.append(&btn_commit_shape);
+    tongue.add_tool_page("shape", &page_shape);
 
-    // 4. Size, Opacity, Tolerance
-    let lbl_size = Label::new(Some(tr(StrKey::Size)));
-    let spin_size = SpinButton::with_range(1.0, 200.0, 1.0);
-    spin_size.set_value(8.0);
-    spin_size.set_width_chars(3);
-
-    let lbl_op = Label::new(Some(tr(StrKey::Opacity)));
-    let scale_op = Scale::with_range(Orientation::Horizontal, 5.0, 100.0, 1.0);
-    scale_op.set_value(100.0);
-    scale_op.set_draw_value(true);
-    scale_op.set_digits(0);
-    scale_op.set_value_pos(gtk4::PositionType::Right);
-    scale_op.set_size_request(110, -1);
-
-    let lbl_tol = Label::new(Some(tr(StrKey::Tolerance)));
-    let spin_tol = SpinButton::with_range(0.0, 180.0, 2.0);
-    spin_tol.set_value(28.0);
-    spin_tol.set_width_chars(3);
-
-    // 5. Gradient
-    let grad_dd = DropDown::new(
-        Some(StringList::new(&[tr(StrKey::GradientLinear), tr(StrKey::GradientRadial)])),
-        gtk4::Expression::NONE,
-    );
-
-    // 6. Selection & Crop controls
-    let chk_trans_sel = CheckButton::with_label(tr(StrKey::TransparentSelection));
-    let crop_aspect_dd = DropDown::new(
-        Some(StringList::new(&[
-            tr(StrKey::CropFree),
-            tr(StrKey::CropSquare),
-            "16:9",
-            "4:3",
-        ])),
-        gtk4::Expression::NONE,
-    );
-    let btn_apply_crop = Button::with_label(tr(StrKey::ApplyCrop));
-    btn_apply_crop.add_css_class("sadeem-primary-btn");
-
-    // 7. Step counter reset
+    // 10. STEP STAMP page: next number badge + Size ValueBar + Reset
+    let page_step = GtkBox::new(Orientation::Horizontal, 8);
+    page_step.set_valign(Align::Center);
+    let lbl_step_next = Label::new(Some("#1"));
+    lbl_step_next.add_css_class("sadeem-secondary-btn");
+    lbl_step_next.set_direction(gtk4::TextDirection::Ltr);
+    let vb_step_size = ValueBar::new(tr(StrKey::Size), 8.0, 120.0, 1.0, 24.0, 0, " px");
+    vb_step_size.set_width(136);
     let btn_reset_step = Button::with_label(tr(StrKey::ResetCounter));
-    btn_reset_step.add_css_class("sadeem-pill-btn");
+    btn_reset_step.add_css_class("sadeem-secondary-btn");
+    page_step.append(&lbl_step_next);
+    page_step.append(&vb_step_size.root);
+    page_step.append(&btn_reset_step);
+    tongue.add_tool_page("step", &page_step);
 
-    // 8. Live Text inline bar (real system fonts + instant focus!)
-    let text_box = GtkBox::new(Orientation::Horizontal, 6);
-    let text_entry = Entry::new();
-    text_entry.set_placeholder_text(Some(tr(StrKey::TextPlaceholder)));
-    text_entry.set_width_chars(20);
-    let system_fonts = Rc::new(collect_system_fonts());
-    let font_refs: Vec<&str> = system_fonts.iter().map(|s| s.as_str()).collect();
-    let font_dd = DropDown::new(Some(StringList::new(&font_refs)), gtk4::Expression::NONE);
-    let spin_font_size = SpinButton::with_range(8.0, 240.0, 2.0);
-    spin_font_size.set_value(32.0);
-    spin_font_size.set_width_chars(3);
-    let tgl_bold = ToggleButton::with_label("B");
-    tgl_bold.set_tooltip_text(Some(tr(StrKey::Bold)));
-    let tgl_italic = ToggleButton::with_label("I");
-    tgl_italic.set_tooltip_text(Some(tr(StrKey::Italic)));
-    let tgl_underline = ToggleButton::with_label("U");
-    tgl_underline.set_tooltip_text(Some(tr(StrKey::Underline)));
-    let chk_text_bg = CheckButton::with_label(tr(StrKey::TextOpaqueBg));
-    let btn_place_text = Button::with_label(tr(StrKey::TextApply));
-    btn_place_text.add_css_class("sadeem-primary-btn");
-    text_box.append(&text_entry);
-    text_box.append(&font_dd);
-    text_box.append(&spin_font_size);
-    text_box.append(&tgl_bold);
-    text_box.append(&tgl_italic);
-    text_box.append(&tgl_underline);
-    text_box.append(&chk_text_bg);
-    text_box.append(&btn_place_text);
+    // 11. EYEDROPPER page: short hint + current HEX color
+    let page_drop = GtkBox::new(Orientation::Horizontal, 8);
+    page_drop.set_valign(Align::Center);
+    let lbl_drop_hint = Label::new(Some(tr(StrKey::EyedropperHint)));
+    lbl_drop_hint.add_css_class("sadeem-dim-text");
+    let lbl_drop_hex = Label::new(Some("#000000"));
+    lbl_drop_hex.add_css_class("sadeem-tabular");
+    lbl_drop_hex.set_direction(gtk4::TextDirection::Ltr);
+    page_drop.append(&lbl_drop_hint);
+    page_drop.append(&lbl_drop_hex);
+    tongue.add_tool_page("eyedropper", &page_drop);
 
-    // 9. Move Tool Transform + AI Magic Eraser & Smart Select contextual controls
-    let btn_transform_layer = Button::with_label(tr(StrKey::TransformLayer));
-    btn_transform_layer.add_css_class("sadeem-pill-btn");
-    let btn_ai_erase_apply = Button::with_label(tr(StrKey::AiMagicEraseApply));
-    btn_ai_erase_apply.add_css_class("sadeem-primary-btn");
-    let btn_ai_erase_clear = Button::with_label(tr(StrKey::AiMagicEraseClear));
-    btn_ai_erase_clear.add_css_class("sadeem-pill-btn");
-    let lbl_ai_hint = Label::new(Some(tr(StrKey::AiMagicEraseHint)));
-    lbl_ai_hint.add_css_class("dim-label");
+    // 12. ZOOM page: short hint + 100% + Fit
+    let page_zoom = GtkBox::new(Orientation::Horizontal, 8);
+    page_zoom.set_valign(Align::Center);
+    let lbl_zoom_hint = Label::new(Some(tr(StrKey::ZoomHint)));
+    lbl_zoom_hint.add_css_class("sadeem-dim-text");
+    let btn_tongue_100 = Button::with_label(tr(StrKey::ResetZoom));
+    btn_tongue_100.add_css_class("sadeem-secondary-btn");
+    let btn_tongue_fit = Button::with_label(tr(StrKey::FitWindow));
+    btn_tongue_fit.add_css_class("sadeem-secondary-btn");
+    page_zoom.append(&lbl_zoom_hint);
+    page_zoom.append(&btn_tongue_100);
+    page_zoom.append(&btn_tongue_fit);
+    tongue.add_tool_page("zoom", &page_zoom);
 
-    // Trailing quick transform + AI Studio Menu + 1-click Remove Background
-    let ctx_spacer = GtkBox::new(Orientation::Horizontal, 0);
-    ctx_spacer.set_hexpand(true);
-    let btn_rot_ccw = Button::from_icon_name("object-rotate-left-symbolic");
-    btn_rot_ccw.set_tooltip_text(Some(tr(StrKey::RotateCCW)));
-    let btn_rot_cw = Button::from_icon_name("object-rotate-right-symbolic");
-    btn_rot_cw.set_tooltip_text(Some(tr(StrKey::RotateCW)));
-    let btn_flip_h = Button::from_icon_name("object-flip-horizontal-symbolic");
-    btn_flip_h.set_tooltip_text(Some(tr(StrKey::FlipH)));
-    let btn_flip_v = Button::from_icon_name("object-flip-vertical-symbolic");
-    btn_flip_v.set_tooltip_text(Some(tr(StrKey::FlipV)));
-    let btn_rm_bg = Button::with_label(tr(StrKey::RemoveBackground));
-    btn_rm_bg.add_css_class("sadeem-pill-btn");
+    // AI progress mode inside Tongue (indeterminate spinner/bar when duration unknown, NO fake %)
+    let ai_spinner = Spinner::new();
+    ai_spinner.set_size_request(18, 18);
+    let ai_busy_lbl = Label::new(Some(tr(StrKey::AiProcessing)));
+    let btn_ai_cancel = Button::with_label(tr(StrKey::Cancel));
+    btn_ai_cancel.add_css_class("sadeem-ghost-btn");
+    tongue.ai_box.append(&ai_spinner);
+    tongue.ai_box.append(&ai_busy_lbl);
+    tongue.ai_box.append(&btn_ai_cancel);
 
-    let ai_studio_menu = gio::Menu::new();
-    ai_studio_menu.append(Some(tr(StrKey::RemoveBackground)), Some("win.remove-bg"));
-    ai_studio_menu.append(Some(tr(StrKey::ToolMagicEraser)), Some("win.ai-magic-erase"));
-    ai_studio_menu.append(Some(tr(StrKey::AiUpscaleTitle)), Some("win.ai-upscale"));
-    ai_studio_menu.append(Some(tr(StrKey::AiBokehTitle)), Some("win.ai-bokeh"));
-    ai_studio_menu.append(Some(tr(StrKey::ToolSmartSelect)), Some("win.ai-smart-select"));
-    let ai_studio_inner = GtkBox::new(Orientation::Horizontal, 5);
-    ai_studio_inner.append(&Image::from_icon_name(ICON_AI_STUDIO));
-    ai_studio_inner.append(&Label::new(Some(tr(StrKey::AiStudioMenu))));
-    let btn_ai_studio = MenuButton::builder()
-        .menu_model(&ai_studio_menu)
-        .child(&ai_studio_inner)
-        .build();
-    btn_ai_studio.add_css_class("sadeem-pill-btn");
-
-    for w in [
-        brush_dd.upcast_ref::<Widget>(),
-        blur_mode_dd.upcast_ref(),
-        lbl_blur_str.upcast_ref(),
-        scale_blur_str.upcast_ref(),
-        shape_picker_btn.upcast_ref(),
-        shape_mode_dd.upcast_ref(),
-        outline_style_dd.upcast_ref(),
-        lbl_size.upcast_ref(),
-        spin_size.upcast_ref(),
-        lbl_op.upcast_ref(),
-        scale_op.upcast_ref(),
-        lbl_tol.upcast_ref(),
-        spin_tol.upcast_ref(),
-        grad_dd.upcast_ref(),
-        chk_trans_sel.upcast_ref(),
-        crop_aspect_dd.upcast_ref(),
-        btn_reset_step.upcast_ref(),
-        btn_transform_layer.upcast_ref(),
-        lbl_ai_hint.upcast_ref(),
-        text_box.upcast_ref(),
-        ctx_spacer.upcast_ref(),
-        btn_rot_ccw.upcast_ref(),
-        btn_rot_cw.upcast_ref(),
-        btn_flip_h.upcast_ref(),
-        btn_flip_v.upcast_ref(),
-        btn_rm_bg.upcast_ref(),
-        btn_ai_studio.upcast_ref(),
-    ] {
-        context_bar.append(w);
-    }
-
-    let context_scroll = ScrolledWindow::builder()
-        .hscrollbar_policy(PolicyType::Automatic)
-        .vscrollbar_policy(PolicyType::Never)
-        .propagate_natural_width(false)
-        .propagate_natural_height(true)
-        .child(&context_bar)
-        .build();
-    root_box.append(&context_scroll);
-
-    // ---- Non-Overlapping Bottom Contextual Action Dock (mounted cleanly above Status Bar — NEVER covers image!) ----
-    let sel_banner = GtkBox::new(Orientation::Horizontal, 8);
-    sel_banner.add_css_class("sadeem-bottom-dock");
-    sel_banner.set_halign(Align::Center);
-    sel_banner.set_valign(Align::End);
-    sel_banner.set_margin_bottom(58);
-    sel_banner.set_visible(false);
-    let dock_spacer_l = GtkBox::new(Orientation::Horizontal, 0);
-    dock_spacer_l.set_hexpand(true);
-    let dock_spacer_r = GtkBox::new(Orientation::Horizontal, 0);
-    dock_spacer_r.set_hexpand(true);
-
-    let btn_deselect = Button::new();
-    let desel_inner = GtkBox::new(Orientation::Horizontal, 5);
-    desel_inner.append(&Image::from_icon_name(ICON_DESELECT));
-    desel_inner.append(&Label::new(Some(tr(StrKey::Deselect))));
-    btn_deselect.set_child(Some(&desel_inner));
-    btn_deselect.add_css_class("sadeem-primary-btn");
-    let btn_sel_invert = Button::with_label(tr(StrKey::InvertSelection));
-    btn_sel_invert.add_css_class("sadeem-pill-btn");
-    let btn_sel_mask = Button::with_label(tr(StrKey::AddMaskFromSelection));
-    btn_sel_mask.add_css_class("sadeem-pill-btn");
-    let btn_sel_to_layer = Button::with_label(tr(StrKey::CopyToNewLayer));
-    btn_sel_to_layer.add_css_class("sadeem-pill-btn");
-    let btn_sel_crop = Button::with_label(tr(StrKey::Crop));
-    btn_sel_crop.add_css_class("sadeem-pill-btn");
-    let btn_sel_ai_erase = Button::with_label(tr(StrKey::AiMagicEraseApply));
-    btn_sel_ai_erase.add_css_class("sadeem-pill-btn");
-
-    let btn_dock_cancel = Button::with_label(tr(StrKey::Cancel));
-    btn_dock_cancel.add_css_class("sadeem-pill-btn");
-
-    sel_banner.append(&dock_spacer_l);
-    sel_banner.append(&btn_ai_erase_apply);
-    sel_banner.append(&btn_ai_erase_clear);
-    sel_banner.append(&btn_apply_crop);
-    sel_banner.append(&btn_commit_shape);
-    sel_banner.append(&btn_deselect);
-    sel_banner.append(&btn_sel_ai_erase);
-    sel_banner.append(&btn_sel_invert);
-    sel_banner.append(&btn_sel_mask);
-    sel_banner.append(&btn_sel_to_layer);
-    sel_banner.append(&btn_sel_crop);
-    sel_banner.append(&btn_dock_cancel);
-    sel_banner.append(&dock_spacer_r);
+    // Completion / Toast mode inside Tongue (checkmark + message + Undo for ~4s)
+    let done_badge = GtkBox::new(Orientation::Horizontal, 0);
+    done_badge.add_css_class("sadeem-tongue-done-badge");
+    done_badge.set_halign(Align::Center);
+    done_badge.set_valign(Align::Center);
+    let done_ic = Image::from_icon_name("object-select-symbolic");
+    done_ic.set_pixel_size(14);
+    done_ic.set_hexpand(true);
+    done_ic.set_vexpand(true);
+    done_badge.append(&done_ic);
+    let done_msg_lbl = Label::new(Some(""));
+    let btn_done_undo = Button::with_label(tr(StrKey::Undo));
+    btn_done_undo.add_css_class("sadeem-secondary-btn");
+    let btn_done_close = Button::from_icon_name("window-close-symbolic");
+    btn_done_close.add_css_class("sadeem-ghost-btn");
+    btn_done_close.set_visible(false);
+    tongue.done_box.append(&done_badge);
+    tongue.done_box.append(&done_msg_lbl);
+    tongue.done_box.append(&btn_done_undo);
+    tongue.done_box.append(&btn_done_close);
 
     // ---- Main Workspace: Tool Rail | AdwOverlaySplitView(TabView + Layers Sidebar) ----
     let workspace = GtkBox::new(Orientation::Horizontal, 0);
@@ -858,34 +971,58 @@ pub fn build_main_window(
     layers_panel.append(&Separator::new(Orientation::Horizontal));
     layers_panel.append(&layers_foot);
 
-    // Prominent Calm AI Processing Spinner Overlay (stays visible the entire duration of AI inference!)
+    // Canvas overlay hosts the morphing Tongue at top-center & Status Capsule at bottom-center
     let canvas_overlay = Overlay::new();
     canvas_overlay.set_child(Some(&tab_view));
-    let ai_busy_pill = GtkBox::new(Orientation::Horizontal, 10);
-    ai_busy_pill.add_css_class("sadeem-ai-overlay-pill");
-    ai_busy_pill.set_halign(Align::Center);
-    ai_busy_pill.set_valign(Align::Start);
-    ai_busy_pill.set_margin_top(18);
-    ai_busy_pill.set_visible(false);
-    let ai_spinner = Spinner::new();
-    ai_spinner.set_size_request(20, 20);
-    let ai_busy_lbl = Label::new(Some(tr(StrKey::AiProcessing)));
-    ai_busy_pill.append(&ai_spinner);
-    ai_busy_pill.append(&ai_busy_lbl);
-    canvas_overlay.add_overlay(&ai_busy_pill);
+    canvas_overlay.add_overlay(&tongue.root);
+
+    let done_rev = Rc::new(std::cell::Cell::new(0u64));
+    let show_tongue_notice: Rc<dyn Fn(&str, bool, bool)> = {
+        let tg = tongue.clone();
+        let lbl = done_msg_lbl.clone();
+        let b_undo_d = btn_done_undo.clone();
+        let b_cls_d = btn_done_close.clone();
+        let rev = done_rev.clone();
+        Rc::new(move |msg: &str, show_undo: bool, persistent_error: bool| {
+            let my_rev = rev.get().wrapping_add(1);
+            rev.set(my_rev);
+            lbl.set_text(msg);
+            b_undo_d.set_visible(show_undo);
+            b_cls_d.set_visible(persistent_error);
+            tg.show_mode("done");
+            if !persistent_error {
+                let tg_t = tg.clone();
+                let rev_t = rev.clone();
+                glib::timeout_add_local_once(std::time::Duration::from_millis(4000), move || {
+                    if rev_t.get() == my_rev
+                        && tg_t.mode_stack.visible_child_name().as_deref() == Some("done")
+                    {
+                        tg_t.show_mode("tools");
+                    }
+                });
+            }
+        })
+    };
 
     let set_ai_busy: Rc<dyn Fn(Option<&str>)> = {
-        let pill = ai_busy_pill.clone();
+        let tg = tongue.clone();
         let spin = ai_spinner.clone();
         let lbl = ai_busy_lbl.clone();
+        let notice = show_tongue_notice.clone();
+        let was_busy = Rc::new(std::cell::Cell::new(false));
         Rc::new(move |msg| {
             if let Some(text) = msg {
+                was_busy.set(true);
                 lbl.set_text(text);
                 spin.start();
-                pill.set_visible(true);
+                tg.show_mode("ai");
             } else {
                 spin.stop();
-                pill.set_visible(false);
+                if was_busy.replace(false) {
+                    notice(tr(StrKey::AiDoneMask), true, false);
+                } else {
+                    tg.show_mode("tools");
+                }
             }
         })
     };
@@ -894,8 +1031,8 @@ pub fn build_main_window(
     split_view.set_hexpand(true);
     split_view.set_vexpand(true);
     split_view.set_sidebar_position(gtk4::PackType::End);
-    split_view.set_min_sidebar_width(258.0);
-    split_view.set_max_sidebar_width(305.0);
+    split_view.set_min_sidebar_width(288.0);
+    split_view.set_max_sidebar_width(288.0);
     split_view.set_show_sidebar(true);
     split_view.set_content(Some(&canvas_overlay));
     split_view.set_sidebar(Some(&layers_panel));
@@ -907,7 +1044,6 @@ pub fn build_main_window(
         .hexpand(false)
         .child(&tool_rail)
         .build();
-    canvas_overlay.add_overlay(&sel_banner);
 
     workspace.append(&tool_rail_scroll);
     workspace.append(&split_view);
@@ -1031,38 +1167,47 @@ pub fn build_main_window(
         let lop_scale = layer_op_scale.clone();
         let b_dd = blend_dd.clone();
         let l_mask_hint = lbl_mask_hint.clone();
-        let brush_dd_c = brush_dd.clone();
-        let blur_mode_dd_c = blur_mode_dd.clone();
-        let lbl_blur_str_c = lbl_blur_str.clone();
-        let scale_blur_str_c = scale_blur_str.clone();
-        let shape_picker_c = shape_picker_btn.clone();
-        let shape_mode_c = shape_mode_dd.clone();
-        let outline_style_c = outline_style_dd.clone();
-        let btn_cs_c = btn_commit_shape.clone();
-        let lbl_sz_c = lbl_size.clone();
-        let spin_sz_c = spin_size.clone();
-        let lbl_op_c = lbl_op.clone();
-        let scale_op_c = scale_op.clone();
-        let lbl_tol_c = lbl_tol.clone();
-        let spin_tol_c = spin_tol.clone();
-        let grad_dd_c = grad_dd.clone();
-        let chk_ts_c = chk_trans_sel.clone();
-        let crop_dd_c = crop_aspect_dd.clone();
+        let tg_sync = tongue.clone();
+        let lbl_move_d = lbl_move_dims.clone();
+        let crop_seg_c = crop_seg_btns.clone();
         let btn_crop_c = btn_apply_crop.clone();
-        let btn_rs_c = btn_reset_step.clone();
-        let btn_tr_c = btn_transform_layer.clone();
-        let btn_me_apply_c = btn_ai_erase_apply.clone();
-        let btn_me_clear_c = btn_ai_erase_clear.clone();
-        let lbl_ai_hint_c = lbl_ai_hint.clone();
-        let text_box_c = text_box.clone();
-        let sel_banner_c = sel_banner.clone();
+        let btn_crop_can_c = btn_crop_cancel.clone();
+        let sel_seg_c = sel_seg_btns.clone();
+        let vb_wand_tol_c = vb_wand_tol.clone();
+        let lbl_smart_h_c = lbl_smart_hint.clone();
+        let chk_ts_c = chk_trans_sel.clone();
+        let btn_sel_msk_c = btn_sel_mask.clone();
         let btn_desel_c = btn_deselect.clone();
         let btn_sel_inv_c = btn_sel_invert.clone();
-        let btn_sel_msk_c = btn_sel_mask.clone();
         let btn_sel_lay_c = btn_sel_to_layer.clone();
         let btn_sel_crp_c = btn_sel_crop.clone();
         let btn_sel_ai_c = btn_sel_ai_erase.clone();
-        let btn_dock_can_c = btn_dock_cancel.clone();
+        let brush_picker_c = brush_picker_btn.clone();
+        let brush_tiles_c = brush_tile_btns.clone();
+        let vb_brush_sz_c = vb_brush_size.clone();
+        let vb_brush_op_c = vb_brush_op.clone();
+        let eraser_seg_c = eraser_seg_btns.clone();
+        let vb_eraser_sz_c = vb_eraser_size.clone();
+        let vb_eraser_op_c = vb_eraser_op.clone();
+        let btn_me_apply_c = btn_ai_erase_apply.clone();
+        let btn_me_clear_c = btn_ai_erase_clear.clone();
+        let blur_seg_c = blur_seg_btns.clone();
+        let vb_blur_sz_c = vb_blur_size.clone();
+        let vb_blur_str_c = vb_blur_str.clone();
+        let fill_seg_c = fill_seg_btns.clone();
+        let vb_fill_tol_c = vb_fill_tol.clone();
+        let grad_seg_box_c = grad_seg_box.clone();
+        let grad_seg_c = grad_seg_btns.clone();
+        let vb_font_sz_c = vb_font_size.clone();
+        let shape_picker_c = shape_picker_btn.clone();
+        let shape_mode_btns_c = shape_mode_btns.clone();
+        let vb_shape_sz_c = vb_shape_size.clone();
+        let outline_style_c = outline_style_dd.clone();
+        let btn_cs_c = btn_commit_shape.clone();
+        let btn_sh_can_c = btn_shape_cancel.clone();
+        let lbl_step_n_c = lbl_step_next.clone();
+        let vb_step_sz_c = vb_step_size.clone();
+        let lbl_drop_hex_c = lbl_drop_hex.clone();
         let tv_tabs = tab_view.clone();
         let t_strip = tab_strip.clone();
         let tbtns_sync = tool_buttons_rc.clone();
@@ -1141,59 +1286,132 @@ pub fn build_main_window(
             let has_crop = t == Tool::Crop && st.crop_rect.is_some();
             let has_live_shape = t == Tool::Shape && st.doc.live_shape.is_some();
 
-            brush_dd_c.set_visible(t == Tool::Brush);
-            blur_mode_dd_c.set_visible(t == Tool::BlurBrush);
-            lbl_blur_str_c.set_visible(t == Tool::BlurBrush);
-            scale_blur_str_c.set_visible(t == Tool::BlurBrush);
-            shape_picker_c.set_visible(t == Tool::Shape);
-            shape_picker_c.set_label(shape_name(st.shape_kind));
-            shape_mode_c.set_visible(t == Tool::Shape);
-            outline_style_c.set_visible(t == Tool::Shape && st.outline_style != OutlineStyle::None);
-            let show_size = matches!(
-                t,
-                Tool::Brush
-                    | Tool::Eraser
-                    | Tool::MagicEraser
-                    | Tool::BlurBrush
-                    | Tool::Shape
-                    | Tool::StepStamp
-            );
-            lbl_sz_c.set_visible(show_size);
-            spin_sz_c.set_visible(show_size);
-            spin_sz_c.set_value(st.brush_size as f64);
-            let show_op = matches!(t, Tool::Brush | Tool::Eraser);
-            lbl_op_c.set_visible(show_op);
-            scale_op_c.set_visible(show_op);
-            let show_tol = matches!(t, Tool::Fill | Tool::MagicWand);
-            lbl_tol_c.set_visible(show_tol);
-            spin_tol_c.set_visible(show_tol);
-            grad_dd_c.set_visible(t == Tool::Gradient);
-            chk_ts_c.set_visible(matches!(t, Tool::SelectRect | Tool::SelectLasso | Tool::MagicWand));
-            crop_dd_c.set_visible(t == Tool::Crop);
-            btn_rs_c.set_visible(t == Tool::StepStamp);
-            btn_tr_c.set_visible(t == Tool::Move);
-            lbl_ai_hint_c.set_visible(matches!(t, Tool::MagicEraser | Tool::SmartSelect));
-            if t == Tool::SmartSelect {
-                lbl_ai_hint_c.set_text(tr(StrKey::AiSmartSelectHint));
-            } else if t == Tool::MagicEraser {
-                lbl_ai_hint_c.set_text(tr(StrKey::AiMagicEraseHint));
+            // Sync Tongue active tool page & controls
+            let page_name = match t {
+                Tool::Move => "move",
+                Tool::Crop => "crop",
+                Tool::SelectRect | Tool::SelectLasso | Tool::MagicWand | Tool::SmartSelect => "select",
+                Tool::Brush => "brush",
+                Tool::Eraser | Tool::MagicEraser => "eraser",
+                Tool::BlurBrush => "blur",
+                Tool::Fill | Tool::Gradient => "fill",
+                Tool::Text => "text",
+                Tool::Shape => "shape",
+                Tool::StepStamp => "step",
+                Tool::Eyedropper => "eyedropper",
+                Tool::Zoom => "zoom",
+            };
+            if tg_sync.mode_stack.visible_child_name().as_deref() == Some("tools") {
+                tg_sync.show_tool_page(page_name);
             }
-            text_box_c.set_visible(t == Tool::Text);
 
-            // Floating Bottom Action Dock visibility (appears ONLY when an action is ready — never covers image!)
-            let show_magic_dock = t == Tool::MagicEraser && has_magic_mask;
-            btn_me_apply_c.set_visible(show_magic_dock);
-            btn_me_clear_c.set_visible(show_magic_dock);
-            btn_crop_c.set_visible(has_crop);
-            btn_cs_c.set_visible(has_live_shape);
-            btn_dock_can_c.set_visible(has_crop || has_live_shape);
-            btn_desel_c.set_visible(has_sel);
-            btn_sel_ai_c.set_visible(has_sel);
-            btn_sel_inv_c.set_visible(has_sel);
+            lbl_move_d.set_text(&format!("{} × {}", st.doc.width, st.doc.height));
+
+            // Crop page sync
+            let crop_idx = match st.crop_aspect {
+                CropAspect::Free => 0,
+                CropAspect::Square => 1,
+                CropAspect::Ratio4x3 => 2,
+                CropAspect::Ratio16x9 => 3,
+            };
+            if let Some(b) = crop_seg_c.get(crop_idx) {
+                b.set_active(true);
+            }
+            btn_crop_c.set_sensitive(has_crop || has_sel);
+            btn_crop_can_c.set_visible(has_crop);
+
+            // Select page sync
+            let sel_idx = match t {
+                Tool::SelectLasso => 1,
+                Tool::MagicWand => 2,
+                Tool::SmartSelect => 3,
+                _ => 0,
+            };
+            if let Some(b) = sel_seg_c.get(sel_idx) {
+                b.set_active(true);
+            }
+            vb_wand_tol_c.root.set_visible(t == Tool::MagicWand);
+            vb_wand_tol_c.set_value_silent(st.fill_tolerance as f64);
+            lbl_smart_h_c.set_visible(t == Tool::SmartSelect);
+            chk_ts_c.set_active(st.transparent_selection);
             btn_sel_msk_c.set_visible(has_sel);
-            btn_sel_lay_c.set_visible(has_sel);
-            btn_sel_crp_c.set_visible(has_sel);
-            sel_banner_c.set_visible(show_magic_dock || has_sel || has_crop || has_live_shape);
+            btn_desel_c.set_sensitive(has_sel);
+            btn_sel_inv_c.set_sensitive(has_sel);
+            btn_sel_lay_c.set_sensitive(has_sel);
+            btn_sel_crp_c.set_sensitive(has_sel);
+            btn_sel_ai_c.set_sensitive(has_sel);
+
+            // Brush page sync
+            brush_picker_c.set_label(brush_name(st.brush_kind));
+            for &(bk, ref tile) in brush_tiles_c.iter() {
+                if bk == st.brush_kind {
+                    tile.add_css_class("sadeem-format-tile-active");
+                } else {
+                    tile.remove_css_class("sadeem-format-tile-active");
+                }
+            }
+            vb_brush_sz_c.set_value_silent(st.brush_size as f64);
+            vb_brush_op_c.set_value_silent((st.brush_opacity * 100.0).round() as f64);
+
+            // Eraser page sync
+            let er_idx = if t == Tool::MagicEraser { 1 } else { 0 };
+            if let Some(b) = eraser_seg_c.get(er_idx) {
+                b.set_active(true);
+            }
+            vb_eraser_sz_c.set_value_silent(st.brush_size as f64);
+            vb_eraser_op_c.root.set_visible(t == Tool::Eraser);
+            vb_eraser_op_c.set_value_silent((st.brush_opacity * 100.0).round() as f64);
+            btn_me_apply_c.set_visible(t == Tool::MagicEraser);
+            btn_me_apply_c.set_sensitive(has_magic_mask || has_sel);
+            btn_me_clear_c.set_visible(t == Tool::MagicEraser && has_magic_mask);
+
+            // Blur page sync
+            let blur_idx = match st.blur_mode {
+                BlurMode::Gaussian => 0,
+                BlurMode::Pixelate => 1,
+                BlurMode::Smudge => 2,
+            };
+            if let Some(b) = blur_seg_c.get(blur_idx) {
+                b.set_active(true);
+            }
+            vb_blur_sz_c.set_value_silent(st.brush_size as f64);
+            vb_blur_str_c.set_value_silent((st.blur_strength * 100.0).round() as f64);
+
+            // Fill page sync
+            let fill_idx = if t == Tool::Gradient { 1 } else { 0 };
+            if let Some(b) = fill_seg_c.get(fill_idx) {
+                b.set_active(true);
+            }
+            vb_fill_tol_c.root.set_visible(t == Tool::Fill);
+            vb_fill_tol_c.set_value_silent(st.fill_tolerance as f64);
+            grad_seg_box_c.set_visible(t == Tool::Gradient);
+            let grad_idx = if st.gradient_kind == GradientKind::Radial { 1 } else { 0 };
+            if let Some(b) = grad_seg_c.get(grad_idx) {
+                b.set_active(true);
+            }
+
+            // Text page sync
+            vb_font_sz_c.set_value_silent(st.text_spec.font_size);
+
+            // Shape page sync
+            shape_picker_c.set_label(shape_name(st.shape_kind));
+            let sm_idx = match (st.outline_style, st.fill_style) {
+                (OutlineStyle::None, FillStyle::Solid) => 1,
+                (_, FillStyle::Solid) => 2,
+                _ => 0,
+            };
+            if let Some(b) = shape_mode_btns_c.get(sm_idx) {
+                b.set_active(true);
+            }
+            vb_shape_sz_c.set_value_silent(st.brush_size as f64);
+            outline_style_c.set_sensitive(st.outline_style != OutlineStyle::None);
+            btn_cs_c.set_visible(has_live_shape);
+            btn_sh_can_c.set_visible(has_live_shape);
+
+            // Step & Eyedropper sync
+            lbl_step_n_c.set_text(&format!("#{}", st.step_counter));
+            vb_step_sz_c.set_value_silent(st.brush_size as f64);
+            lbl_drop_hex_c.set_text(&st.color1.to_hex());
 
             // Rebuild inline Header Document Tabs ONLY when tab count, titles, dirty state, or active tab changed
             let n_pages = tv_tabs.n_pages();
@@ -1705,44 +1923,139 @@ pub fn build_main_window(
         });
     }
 
-    // ---- Wire Contextual Bar Controls ----
-    {
+    // ---- Wire Tongue Controls (Brush Grid, ValueBars, Segmented Switchers, AI/Done) ----
+    for (bk, tile_btn) in brush_tile_btns {
         let get_t = active_tab.clone();
         let sy_c = call_sync.clone();
-        brush_dd.connect_selected_notify(move |dd| {
-            if let (Some(&bk), Some((st_rc, _, _))) = (SELECTABLE_BRUSHES.get(dd.selected() as usize), get_t()) {
+        let pop = brush_kinds_pop.clone();
+        tile_btn.connect_clicked(move |_| {
+            if let Some((st_rc, _, _)) = get_t() {
                 st_rc.borrow_mut().brush_kind = bk;
                 sy_c();
             }
+            pop.popdown();
         });
     }
-    {
-        let get_t = active_tab.clone();
-        blur_mode_dd.connect_selected_notify(move |dd| {
-            if let Some((st_rc, _, _)) = get_t() {
-                st_rc.borrow_mut().blur_mode = match dd.selected() {
-                    1 => BlurMode::Pixelate,
-                    2 => BlurMode::Smudge,
-                    _ => BlurMode::Gaussian,
-                };
+
+    // Select mode segmented switcher -> switches active selection tool
+    for (idx, target_tool) in [
+        (0usize, Tool::SelectRect),
+        (1, Tool::SelectLasso),
+        (2, Tool::MagicWand),
+        (3, Tool::SmartSelect),
+    ] {
+        let tbtns = tool_buttons_rc.clone();
+        let sync_f = syncing_ui.clone();
+        sel_seg_btns[idx].connect_toggled(move |b| {
+            if *sync_f.borrow() || !b.is_active() {
+                return;
+            }
+            for &(t, ref tb) in tbtns.iter() {
+                if t == target_tool {
+                    tb.set_active(true);
+                    break;
+                }
             }
         });
     }
-    {
-        let get_t = active_tab.clone();
-        scale_blur_str.connect_value_changed(move |sc| {
-            if let Some((st_rc, _, _)) = get_t() {
-                st_rc.borrow_mut().blur_strength = (sc.value() / 100.0) as f32;
+
+    // Eraser / Magic Eraser segmented switcher
+    for (idx, target_tool) in [(0usize, Tool::Eraser), (1, Tool::MagicEraser)] {
+        let tbtns = tool_buttons_rc.clone();
+        let sync_f = syncing_ui.clone();
+        eraser_seg_btns[idx].connect_toggled(move |b| {
+            if *sync_f.borrow() || !b.is_active() {
+                return;
+            }
+            for &(t, ref tb) in tbtns.iter() {
+                if t == target_tool {
+                    tb.set_active(true);
+                    break;
+                }
             }
         });
     }
-    {
+
+    // Fill / Gradient segmented switcher
+    for (idx, target_tool) in [(0usize, Tool::Fill), (1, Tool::Gradient)] {
+        let tbtns = tool_buttons_rc.clone();
+        let sync_f = syncing_ui.clone();
+        fill_seg_btns[idx].connect_toggled(move |b| {
+            if *sync_f.borrow() || !b.is_active() {
+                return;
+            }
+            for &(t, ref tb) in tbtns.iter() {
+                if t == target_tool {
+                    tb.set_active(true);
+                    break;
+                }
+            }
+        });
+    }
+
+    // Blur mode segmented switcher
+    for (idx, mode) in [
+        (0usize, BlurMode::Gaussian),
+        (1, BlurMode::Pixelate),
+        (2, BlurMode::Smudge),
+    ] {
+        let get_t = active_tab.clone();
+        let sync_f = syncing_ui.clone();
+        blur_seg_btns[idx].connect_toggled(move |b| {
+            if *sync_f.borrow() || !b.is_active() {
+                return;
+            }
+            if let Some((st_rc, _, _)) = get_t() {
+                st_rc.borrow_mut().blur_mode = mode;
+            }
+        });
+    }
+
+    // Gradient kind segmented switcher
+    for (idx, gk) in [(0usize, GradientKind::Linear), (1, GradientKind::Radial)] {
+        let get_t = active_tab.clone();
+        let sync_f = syncing_ui.clone();
+        grad_seg_btns[idx].connect_toggled(move |b| {
+            if *sync_f.borrow() || !b.is_active() {
+                return;
+            }
+            if let Some((st_rc, _, _)) = get_t() {
+                st_rc.borrow_mut().gradient_kind = gk;
+            }
+        });
+    }
+
+    // Crop aspect segmented switcher
+    for (idx, asp) in [
+        (0usize, CropAspect::Free),
+        (1, CropAspect::Square),
+        (2, CropAspect::Ratio4x3),
+        (3, CropAspect::Ratio16x9),
+    ] {
+        let get_t = active_tab.clone();
+        let sync_f = syncing_ui.clone();
+        crop_seg_btns[idx].connect_toggled(move |b| {
+            if *sync_f.borrow() || !b.is_active() {
+                return;
+            }
+            if let Some((st_rc, _, _)) = get_t() {
+                st_rc.borrow_mut().crop_aspect = asp;
+            }
+        });
+    }
+
+    // Shape fill mode segmented switcher
+    for idx in 0..3usize {
         let get_t = active_tab.clone();
         let sy_c = call_sync.clone();
-        shape_mode_dd.connect_selected_notify(move |dd| {
+        let sync_f = syncing_ui.clone();
+        shape_mode_btns[idx].connect_toggled(move |b| {
+            if *sync_f.borrow() || !b.is_active() {
+                return;
+            }
             if let Some((st_rc, cv, _)) = get_t() {
                 let mut st = st_rc.borrow_mut();
-                match dd.selected() {
+                match idx {
                     1 => {
                         st.outline_style = OutlineStyle::None;
                         st.fill_style = FillStyle::Solid;
@@ -1773,6 +2086,7 @@ pub fn build_main_window(
             }
         });
     }
+
     {
         let get_t = active_tab.clone();
         outline_style_dd.connect_selected_notify(move |dd| {
@@ -1807,16 +2121,14 @@ pub fn build_main_window(
             }
         });
     }
-    {
+
+    // Wire all Size ValueBars
+    for vb in [&vb_brush_size, &vb_eraser_size, &vb_blur_size, &vb_shape_size, &vb_step_size] {
         let get_t = active_tab.clone();
-        let sync_f = syncing_ui.clone();
-        spin_size.connect_value_changed(move |sp| {
-            if *sync_f.borrow() {
-                return;
-            }
+        vb.on_change(move |v| {
             if let Some((st_rc, cv, _)) = get_t() {
                 let mut st = st_rc.borrow_mut();
-                let sz = sp.value() as f32;
+                let sz = v as f32;
                 st.brush_size = sz;
                 if let Some(ref mut sh) = st.doc.live_shape {
                     sh.stroke_width = sz;
@@ -1827,34 +2139,37 @@ pub fn build_main_window(
             }
         });
     }
-    {
+
+    // Wire Opacity ValueBars
+    for vb in [&vb_brush_op, &vb_eraser_op] {
         let get_t = active_tab.clone();
-        scale_op.connect_value_changed(move |sc| {
+        vb.on_change(move |v| {
             if let Some((st_rc, _, _)) = get_t() {
-                st_rc.borrow_mut().brush_opacity = (sc.value() / 100.0) as f32;
+                st_rc.borrow_mut().brush_opacity = (v / 100.0) as f32;
             }
         });
     }
+
+    // Wire Blur Strength ValueBar
     {
         let get_t = active_tab.clone();
-        spin_tol.connect_value_changed(move |sp| {
+        vb_blur_str.on_change(move |v| {
             if let Some((st_rc, _, _)) = get_t() {
-                st_rc.borrow_mut().fill_tolerance = sp.value().round().clamp(0.0, 255.0) as u8;
+                st_rc.borrow_mut().blur_strength = (v / 100.0) as f32;
             }
         });
     }
-    {
+
+    // Wire Tolerance ValueBars (Magic Wand & Bucket Fill)
+    for vb in [&vb_wand_tol, &vb_fill_tol] {
         let get_t = active_tab.clone();
-        grad_dd.connect_selected_notify(move |dd| {
+        vb.on_change(move |v| {
             if let Some((st_rc, _, _)) = get_t() {
-                st_rc.borrow_mut().gradient_kind = if dd.selected() == 1 {
-                    GradientKind::Radial
-                } else {
-                    GradientKind::Linear
-                };
+                st_rc.borrow_mut().fill_tolerance = v.round().clamp(0.0, 255.0) as u8;
             }
         });
     }
+
     {
         let get_t = active_tab.clone();
         chk_trans_sel.connect_toggled(move |c| {
@@ -1871,19 +2186,61 @@ pub fn build_main_window(
             }
         });
     }
+
+    // Done pill Undo & Close buttons + AI Cancel button
     {
         let get_t = active_tab.clone();
-        crop_aspect_dd.connect_selected_notify(move |dd| {
+        let sy_c = call_sync.clone();
+        let tg_c = tongue.clone();
+        btn_done_undo.connect_clicked(move |_| {
+            if let Some((st_rc, cv, _)) = get_t() {
+                let mut st = st_rc.borrow_mut();
+                if st.doc.undo() {
+                    st.invalidate();
+                    st.invalidate_selection();
+                }
+                drop(st);
+                cv.queue_draw();
+                sy_c();
+            }
+            tg_c.show_mode("tools");
+        });
+    }
+    {
+        let tg_c = tongue.clone();
+        btn_done_close.connect_clicked(move |_| {
+            tg_c.show_mode("tools");
+        });
+    }
+    {
+        let get_t = active_tab.clone();
+        let tg_c = tongue.clone();
+        btn_ai_cancel.connect_clicked(move |_| {
             if let Some((st_rc, _, _)) = get_t() {
-                st_rc.borrow_mut().crop_aspect = match dd.selected() {
-                    1 => CropAspect::Square,
-                    2 => CropAspect::Ratio16x9,
-                    3 => CropAspect::Ratio4x3,
-                    _ => CropAspect::Free,
-                };
+                st_rc.borrow_mut().ai_busy = false;
+            }
+            tg_c.show_mode("tools");
+        });
+    }
+
+    // Zoom tool Tongue buttons
+    {
+        let get_t = active_tab.clone();
+        let sy_c = call_sync.clone();
+        btn_tongue_100.connect_clicked(move |_| {
+            if let Some((st_rc, cv, _)) = get_t() {
+                let mut st = st_rc.borrow_mut();
+                st.user_panned_or_zoomed = true;
+                st.zoom = 1.0;
+                st.pan_x = 0.0;
+                st.pan_y = 0.0;
+                drop(st);
+                cv.queue_draw();
+                sy_c();
             }
         });
     }
+
     let do_apply_crop = {
         let get_t = active_tab.clone();
         let sy_c = call_sync.clone();
@@ -1912,9 +2269,11 @@ pub fn build_main_window(
     }
     {
         let get_t = active_tab.clone();
+        let sy_c = call_sync.clone();
         btn_reset_step.connect_clicked(move |_| {
             if let Some((st_rc, _, _)) = get_t() {
                 st_rc.borrow_mut().step_counter = 1;
+                sy_c();
             }
         });
     }
@@ -1994,7 +2353,7 @@ pub fn build_main_window(
             let te = text_entry.clone();
             let fd = font_dd.clone();
             let fonts = system_fonts.clone();
-            let fs = spin_font_size.clone();
+            let fs = vb_font_size.clone();
             let tb = tgl_bold.clone();
             let ti = tgl_italic.clone();
             let tu = tgl_underline.clone();
@@ -2038,7 +2397,7 @@ pub fn build_main_window(
         let u2 = update_text.clone();
         font_dd.connect_selected_notify(move |_| u2());
         let u3 = update_text.clone();
-        spin_font_size.connect_value_changed(move |_| u3());
+        vb_font_size.on_change(move |_| u3());
         let u4 = update_text.clone();
         tgl_bold.connect_toggled(move |_| u4());
         let u5 = update_text.clone();
@@ -2465,10 +2824,6 @@ pub fn build_main_window(
             }
         })
     };
-    {
-        let f = open_ai_bg.clone();
-        btn_rm_bg.connect_clicked(move |_| f());
-    }
     let open_transform_layer = {
         let get_t = active_tab.clone();
         let win_c = window.clone();
@@ -2517,12 +2872,21 @@ pub fn build_main_window(
     {
         let get_t = active_tab.clone();
         let sy_c = call_sync.clone();
-        btn_dock_cancel.connect_clicked(move |_| {
+        btn_crop_cancel.connect_clicked(move |_| {
+            if let Some((st_rc, cv, _)) = get_t() {
+                st_rc.borrow_mut().crop_rect = None;
+                cv.queue_draw();
+                sy_c();
+            }
+        });
+    }
+    {
+        let get_t = active_tab.clone();
+        let sy_c = call_sync.clone();
+        btn_shape_cancel.connect_clicked(move |_| {
             if let Some((st_rc, cv, _)) = get_t() {
                 let mut st = st_rc.borrow_mut();
-                st.crop_rect = None;
                 st.doc.live_shape = None;
-                st.magic_erase_mask = None;
                 st.invalidate();
                 drop(st);
                 cv.queue_draw();
@@ -2629,6 +2993,10 @@ pub fn build_main_window(
     {
         let f = do_fit_window.clone();
         btn_zoom_fit.connect_clicked(move |_| f());
+    }
+    {
+        let f = do_fit_window.clone();
+        btn_tongue_fit.connect_clicked(move |_| f());
     }
 
     // ---- File Dialogs: Save Editable Project (.ora via Ctrl+S) & Pro Export Dialog (Ctrl+Shift+E) ----

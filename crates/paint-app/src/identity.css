@@ -281,7 +281,13 @@ headerbar.sadeem-header menubutton > button:checked {
 
 /* ---- Tongue Surface (اللسان, height 48px, bottom radius 18px) ---- */
 .sadeem-tongue-shell {
+    color: var(--sadeem-tx);
+}
+.sadeem-tongue-bg {
     color: var(--sadeem-s1);
+}
+.sadeem-value-bar-fill-color {
+    color: var(--sadeem-as);
 }
 .sadeem-tongue-body {
     background-color: var(--sadeem-s1);
