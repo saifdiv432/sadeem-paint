@@ -490,9 +490,9 @@ pub fn tr_lang(lang: Lang, key: StrKey) -> &'static str {
             "Simpan Sebagai…", "Simpan Sebagai…", "ذخیره با نام…", "په بل نوم خوندي کول…", "Boshqacha saqlash…", "Başgaça ýatda sakla…",
         ],
         StrKey::Export => [
-            "Export Image", "تصدير صورة", "Exporter l'image", "Exportar imagen", "Bild exportieren", "Resmi Dışa Aktar",
-            "Экспорт изображения", "Exportar imagem", "Esporta immagine", "导出图像", "छवि निर्यात करें", "تصویر برآمد کریں",
-            "Eksport Imej", "Ekspor Gambar", "خروجی تصویر", "انځور صادرول", "Rasmni eksport qilish", "Suraty eksport et",
+            "Export", "تصدير", "Exporter", "Exportar", "Exportieren", "Dışa Aktar",
+            "Экспорт", "Exportar", "Esporta", "导出", "निर्यात", "برآمد",
+            "Eksport", "Ekspor", "خروجی", "صادرول", "Eksport", "Eksport",
         ],
         StrKey::ImportLayer => [
             "Import Image as Layer", "إدراج صورة كطبقة", "Importer en calque", "Importar como capa", "Als Ebene importieren", "Katman Olarak İçe Aktar",
@@ -1465,9 +1465,9 @@ pub fn tr_lang(lang: Lang, key: StrKey) -> &'static str {
             "Pemadam Ajaib AI", "Penghapus Ajaib AI", "پاک‌کن جادویی هوش مصنوعی", "د AI جادويي پاکوونکی", "AI sehrli oʻchirgʻich", "AI jadyly bozguç",
         ],
         StrKey::AiStudioMenu => [
-            "AI Studio", "استوديو الذكاء الاصطناعي", "Studio IA", "Estudio IA", "KI-Studio", "YZ Stüdyosu",
-            "ИИ-студия", "Estúdio IA", "Studio IA", "AI 工作室", "AI स्टूडियो", "AI اسٹوڈیو",
-            "Studio AI", "Studio AI", "استودیو هوش مصنوعی", "د AI سټوډیو", "AI Studiyasi", "AI studiýasy",
+            "AI Tools", "أدوات الذكاء", "Outils IA", "Herramientas IA", "KI-Tools", "YZ Araçları",
+            "ИИ-инструменты", "Ferramentas IA", "Strumenti IA", "AI 工具", "AI उपकरण", "AI ٹولز",
+            "Alat AI", "Alat AI", "ابزارهای هوش مصنوعی", "د AI وسایل", "AI vositalari", "AI gurallary",
         ],
         StrKey::AiMagicEraseApply => [
             "Remove Selected", "أزل المحدد", "Supprimer la sélection", "Eliminar seleccionado", "Auswahl entfernen", "Seçileni Kaldır",

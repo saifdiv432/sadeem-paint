@@ -214,6 +214,7 @@ headerbar.sadeem-header menubutton > button:checked {
     box-shadow: none;
     color: inherit;
 }
+window.sadeem-paint-window button.sadeem-header-tab-close,
 .sadeem-header-tab-close {
     min-width: 22px;
     min-height: 22px;

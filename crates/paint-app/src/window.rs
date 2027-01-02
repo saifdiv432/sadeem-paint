@@ -385,6 +385,7 @@ pub fn build_main_window(
     btn_layers_toggle.add_css_class("sadeem-ghost-btn");
     btn_layers_toggle.set_tooltip_text(Some(tr(StrKey::Layers)));
     btn_layers_toggle.set_active(true);
+    btn_layers_toggle.set_visible(false);
 
     // pack_end places first-packed closest to window edge
     header.pack_end(&btn_layers_toggle);
@@ -2085,22 +2086,20 @@ pub fn build_main_window(
                         });
                     }
                     pill.append(&title_btn);
-                    if n_pages > 1 {
-                        let close_btn = Button::from_icon_name("window-close-symbolic");
-                        close_btn.add_css_class("sadeem-header-tab-close");
-                        close_btn.set_valign(Align::Center);
-                        close_btn.set_tooltip_text(Some(tr(StrKey::CloseTab)));
-                        {
-                            let tv_c = tv_tabs.clone();
-                            let pg_c = pg.clone();
-                            let sy_c = call_sync_c.clone();
-                            close_btn.connect_clicked(move |_| {
-                                tv_c.close_page(&pg_c);
-                                sy_c();
-                            });
-                        }
-                        pill.append(&close_btn);
+                    let close_btn = Button::from_icon_name("window-close-symbolic");
+                    close_btn.add_css_class("sadeem-header-tab-close");
+                    close_btn.set_valign(Align::Center);
+                    close_btn.set_tooltip_text(Some(tr(StrKey::CloseTab)));
+                    {
+                        let tv_c = tv_tabs.clone();
+                        let pg_c = pg.clone();
+                        let sy_c = call_sync_c.clone();
+                        close_btn.connect_clicked(move |_| {
+                            tv_c.close_page(&pg_c);
+                            sy_c();
+                        });
                     }
+                    pill.append(&close_btn);
                     t_strip.append(&pill);
                 }
             }
@@ -2749,10 +2748,17 @@ pub fn build_main_window(
     }
     {
         let tb_cl = tabs.clone();
+        let ct_cl = create_tab.clone();
+        let sy_cl = call_sync.clone();
         tab_view.connect_close_page(move |tv, page| {
+            let was_last = tv.n_pages() <= 1;
             let key = page.as_ptr() as usize;
             tb_cl.borrow_mut().remove(&key);
             tv.close_page_finish(page, true);
+            if was_last {
+                ct_cl(Document::new(1280, 720, Rgba::WHITE, tr(StrKey::BackgroundLayer)));
+                sy_cl();
+            }
             glib::Propagation::Stop
         });
     }
@@ -3519,12 +3525,27 @@ pub fn build_main_window(
             }
         });
     }
-    {
+    let sync_layers_toggle_btn: Rc<dyn Fn()> = {
+        let btn = btn_layers_toggle.clone();
         let sv = split_view.clone();
-        btn_layers_toggle.connect_toggled(move |b| {
-            sv.set_show_sidebar(b.is_active());
+        let syncing_btn = Rc::new(std::cell::Cell::new(false));
+        let sb_c = syncing_btn.clone();
+        let sv_t = sv.clone();
+        btn.connect_toggled(move |b| {
+            if sb_c.get() {
+                return;
+            }
+            sv_t.set_show_sidebar(b.is_active());
         });
-    }
+        Rc::new(move || {
+            let collapsed_or_hidden = sv.is_collapsed() || !sv.shows_sidebar();
+            btn.set_visible(collapsed_or_hidden);
+            syncing_btn.set(true);
+            btn.set_active(sv.shows_sidebar());
+            syncing_btn.set(false);
+        })
+    };
+    sync_layers_toggle_btn();
     {
         let get_t = active_tab.clone();
         let sy_c = call_sync.clone();
@@ -4450,9 +4471,17 @@ pub fn build_main_window(
             });
         });
         let r1 = refit_if_auto.clone();
-        split_view.connect_show_sidebar_notify(move |_| r1());
+        let sl1 = sync_layers_toggle_btn.clone();
+        split_view.connect_show_sidebar_notify(move |_| {
+            sl1();
+            r1();
+        });
         let r2 = refit_if_auto.clone();
-        split_view.connect_collapsed_notify(move |_| r2());
+        let sl2 = sync_layers_toggle_btn.clone();
+        split_view.connect_collapsed_notify(move |_| {
+            sl2();
+            r2();
+        });
     }
     {
         let f = do_fit_window.clone();
