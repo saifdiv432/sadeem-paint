@@ -1,6 +1,8 @@
 //! Main Libadwaita v2 Multi-Tab Photoshop-Lite Studio Window for Sadeem Paint.
 
-use crate::canvas::{build_canvas_widget, CanvasCallbacks};
+use crate::canvas::{
+    build_canvas_widget, fit_document_to_free_rect, CanvasCallbacks, FreeViewportRect,
+};
 use crate::dialogs::{
     run_ai_magic_erase, run_ai_smart_select_click, show_ai_bg_dialog,
     show_ai_bokeh_dialog, show_ai_upscale_dialog, show_confirm_delete_layer_dialog,
@@ -2473,6 +2475,66 @@ pub fn build_main_window(
         })
     };
 
+    // Single source of truth computing the free viewport rect from actual floating chrome bounds
+    // (below Tongue, above Status Capsule, beside Tool Rail, with 16px breathing margin; works in RTL & LTR).
+    let compute_free_rect: Rc<dyn Fn(&DrawingArea) -> FreeViewportRect> = {
+        let tg_r = tongue.root.clone();
+        let cap_r = status_capsule.clone();
+        let rail_r = tool_rail_scroll.clone();
+        Rc::new(move |cv: &DrawingArea| {
+            let vw = (cv.width() as f64).max(120.0);
+            let vh = (cv.height() as f64).max(120.0);
+            const MARGIN: f64 = 16.0;
+
+            let tongue_bottom = tg_r
+                .compute_bounds(cv)
+                .map(|b| (b.y() + b.height()) as f64)
+                .filter(|&v| v > 1.0 && v < vh * 0.5)
+                .unwrap_or(48.0);
+
+            let capsule_top = cap_r
+                .compute_bounds(cv)
+                .map(|b| b.y() as f64)
+                .filter(|&v| v > vh * 0.5 && v < vh)
+                .unwrap_or((vh - 48.0).max(tongue_bottom + 40.0));
+
+            let mut left = MARGIN;
+            let mut right = vw - MARGIN;
+            if let Some(rb) = rail_r.compute_bounds(cv) {
+                let rx = rb.x() as f64;
+                let rw = rb.width() as f64;
+                if rw > 8.0 && rw < vw * 0.5 {
+                    let rail_center = rx + rw * 0.5;
+                    if rail_center < vw * 0.5 {
+                        // LTR: rail sits on left edge
+                        left = left.max(rx + rw + MARGIN);
+                    } else {
+                        // RTL: rail sits on right edge
+                        right = right.min(rx - MARGIN);
+                    }
+                }
+            } else {
+                // Pre-allocation fallback respecting RTL/LTR direction
+                let rtl = cv.direction() == gtk4::TextDirection::Rtl || is_rtl();
+                let rail_fallback = 56.0;
+                if rtl {
+                    right = (vw - rail_fallback - MARGIN).max(left + 40.0);
+                } else {
+                    left = (rail_fallback + MARGIN).min(right - 40.0);
+                }
+            }
+
+            let top = tongue_bottom + MARGIN;
+            let bottom = capsule_top - MARGIN;
+            FreeViewportRect {
+                x: left,
+                y: top,
+                width: (right - left).max(40.0),
+                height: (bottom - top).max(40.0),
+            }
+        })
+    };
+
     // ---- Tab Factory: creates a complete independent Document Tab ----
     let create_tab = {
         let tv = tab_view.clone();
@@ -2484,6 +2546,7 @@ pub fn build_main_window(
         let zm_c = update_zoom_ui.clone();
         let busy_c = set_ai_busy.clone();
         let te_c = text_entry.clone();
+        let free_c = compute_free_rect.clone();
         Rc::new(move |doc: Document| {
             let mut st_init = AppState::new(tr(StrKey::BackgroundLayer));
             st_init.doc = doc;
@@ -2496,6 +2559,7 @@ pub fn build_main_window(
                 on_ui_sync: sy_c.clone(),
                 on_cursor_moved: cur_c.clone(),
                 on_zoom_changed: zm_c.clone(),
+                compute_free_rect: free_c.clone(),
                 on_locked_edit_attempt: {
                     let w = win_c.clone();
                     let s = st_rc.clone();
@@ -2589,6 +2653,10 @@ pub fn build_main_window(
             let page = tv.append(&canvas);
             page.set_title(&title);
             let key = page.as_ptr() as usize;
+            let st_fit = st_rc.clone();
+            let cv_fit = canvas.clone();
+            let free_fit = free_c.clone();
+            let sy_fit = sy_c.clone();
             tb.borrow_mut().insert(
                 key,
                 TabDoc {
@@ -2599,6 +2667,22 @@ pub fn build_main_window(
             );
             tv.set_selected_page(&page);
             sy_c();
+
+            // Fit opened/new document into actual free rect once widgets are allocated
+            glib::idle_add_local_once(move || {
+                let vw = cv_fit.width() as f64;
+                let vh = cv_fit.height() as f64;
+                if vw >= 100.0 && vh >= 100.0 {
+                    let mut st = st_fit.borrow_mut();
+                    if !st.user_panned_or_zoomed {
+                        let free = free_fit(&cv_fit);
+                        fit_document_to_free_rect(&mut st, vw, vh, free);
+                        drop(st);
+                        cv_fit.queue_draw();
+                        sy_fit();
+                    }
+                }
+            });
         })
     };
 
@@ -4280,17 +4364,14 @@ pub fn build_main_window(
     let do_fit_window = {
         let get_t = active_tab.clone();
         let sy_c = call_sync.clone();
+        let free_c = compute_free_rect.clone();
         Rc::new(move || {
             if let Some((st_rc, cv, _)) = get_t() {
-                // Leave comfortable breathing room around tongue (top) and status capsule (bottom)
-                let vw = (cv.width() as f64 - 96.0).max(100.0);
-                let vh = (cv.height() as f64 - 136.0).max(100.0);
+                let vw = (cv.width() as f64).max(120.0);
+                let vh = (cv.height() as f64).max(120.0);
+                let free = free_c(&cv);
                 let mut st = st_rc.borrow_mut();
-                let zx = vw / st.doc.width.max(1) as f64;
-                let zy = vh / st.doc.height.max(1) as f64;
-                st.zoom = zx.min(zy).clamp(0.1, 8.0);
-                st.pan_x = 0.0;
-                st.pan_y = 0.0;
+                fit_document_to_free_rect(&mut st, vw, vh, free);
                 st.user_panned_or_zoomed = false;
                 drop(st);
                 cv.queue_draw();
@@ -4298,6 +4379,36 @@ pub fn build_main_window(
             }
         })
     };
+    {
+        let get_t = active_tab.clone();
+        let free_c = compute_free_rect.clone();
+        let sy_c = call_sync.clone();
+        let refit_if_auto = Rc::new(move || {
+            let get_t2 = get_t.clone();
+            let free_c2 = free_c.clone();
+            let sy_c2 = sy_c.clone();
+            glib::idle_add_local_once(move || {
+                if let Some((st_rc, cv, _)) = get_t2() {
+                    let vw = cv.width() as f64;
+                    let vh = cv.height() as f64;
+                    if vw >= 100.0 && vh >= 100.0 {
+                        let mut st = st_rc.borrow_mut();
+                        if !st.user_panned_or_zoomed {
+                            let free = free_c2(&cv);
+                            fit_document_to_free_rect(&mut st, vw, vh, free);
+                            drop(st);
+                            cv.queue_draw();
+                            sy_c2();
+                        }
+                    }
+                }
+            });
+        });
+        let r1 = refit_if_auto.clone();
+        split_view.connect_show_sidebar_notify(move |_| r1());
+        let r2 = refit_if_auto.clone();
+        split_view.connect_collapsed_notify(move |_| r2());
+    }
     {
         let f = do_fit_window.clone();
         btn_zoom_fit.connect_clicked(move |_| f());

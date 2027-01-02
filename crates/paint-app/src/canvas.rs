@@ -25,6 +25,42 @@ use std::rc::Rc;
 
 const RULER_THICKNESS: f64 = 22.0;
 
+#[derive(Clone, Copy, Debug)]
+pub struct FreeViewportRect {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+/// Fit and center the document strictly inside the free viewport rectangle (between floating UI elements).
+pub fn fit_document_to_free_rect(
+    state: &mut AppState,
+    view_w: f64,
+    view_h: f64,
+    free: FreeViewportRect,
+) {
+    let ruler_off = if state.show_rulers { RULER_THICKNESS } else { 0.0 };
+    let fx = free.x.max(ruler_off + 16.0);
+    let fy = free.y.max(ruler_off + 16.0);
+    let fw = (free.width - (fx - free.x)).max(40.0);
+    let fh = (free.height - (fy - free.y)).max(40.0);
+
+    let zx = fw / state.doc.width.max(1) as f64;
+    let zy = fh / state.doc.height.max(1) as f64;
+    state.zoom = zx.min(zy).clamp(0.1, 8.0);
+
+    // Center inside (fx, fy, fw, fh) relative to canvas_origin's default center
+    let avail_w = (view_w - ruler_off).max(1.0);
+    let avail_h = (view_h - ruler_off).max(1.0);
+    let default_cx = ruler_off + avail_w * 0.5;
+    let default_cy = ruler_off + avail_h * 0.5;
+    let free_cx = fx + fw * 0.5;
+    let free_cy = fy + fh * 0.5;
+    state.pan_x = free_cx - default_cx;
+    state.pan_y = free_cy - default_cy;
+}
+
 pub struct CanvasCallbacks {
     pub on_ui_sync: Rc<dyn Fn()>,
     pub on_cursor_moved: Rc<dyn Fn(i32, i32)>,
@@ -32,6 +68,7 @@ pub struct CanvasCallbacks {
     pub on_locked_edit_attempt: Rc<dyn Fn()>,
     pub on_text_focus_request: Rc<dyn Fn(bool)>,
     pub on_smart_select_click: Rc<dyn Fn(f32, f32, bool, bool)>,
+    pub compute_free_rect: Rc<dyn Fn(&DrawingArea) -> FreeViewportRect>,
 }
 
 pub fn canvas_origin(state: &AppState, view_w: f64, view_h: f64) -> (f64, f64) {
@@ -167,11 +204,12 @@ pub fn build_canvas_widget(state: Rc<RefCell<AppState>>, cbs: Rc<CanvasCallbacks
         });
     }
 
-    // Smooth auto-fit & recentering whenever window resizes (maximize/unmaximize) without jumping or rebuilding layers!
+    // Smooth auto-fit & recentering whenever window resizes (maximize/unmaximize) using live floating-chrome free rect!
     {
         let st_rc = state.clone();
         let on_zoom = cbs.on_zoom_changed.clone();
-        area.connect_resize(move |_da, w, h| {
+        let free_fn = cbs.compute_free_rect.clone();
+        area.connect_resize(move |da, w, h| {
             if w < 100 || h < 100 {
                 return;
             }
@@ -179,13 +217,8 @@ pub fn build_canvas_widget(state: Rc<RefCell<AppState>>, cbs: Rc<CanvasCallbacks
                 return;
             };
             if !st.user_panned_or_zoomed {
-                let avail_w = (w as f64 - 80.0).max(80.0);
-                let avail_h = (h as f64 - 80.0).max(80.0);
-                let zx = avail_w / st.doc.width.max(1) as f64;
-                let zy = avail_h / st.doc.height.max(1) as f64;
-                st.zoom = zx.min(zy).clamp(0.1, 4.0);
-                st.pan_x = 0.0;
-                st.pan_y = 0.0;
+                let free = free_fn(da);
+                fit_document_to_free_rect(&mut st, w as f64, h as f64, free);
             } else {
                 // Clamp pan so canvas can NEVER fly off-screen on unmaximize
                 let max_px = (st.doc.width as f64 * st.zoom * 0.75).max(w as f64 * 0.5);
