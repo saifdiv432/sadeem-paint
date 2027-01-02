@@ -552,17 +552,17 @@ window.sadeem-no-motion popover > contents {
 .sadeem-swatch-btn:hover {
     border-color: var(--sadeem-ai);
 }
-button.sadeem-color-well {
-    min-width: 22px;
-    min-height: 22px;
+window.sadeem-paint-window button.sadeem-color-well {
+    min-width: 24px;
+    min-height: 24px;
     padding: 0;
-    border-radius: 8px;
+    border-radius: 7px;
     border: 2px solid var(--sadeem-s1);
     box-shadow: 0 0 0 1px var(--sadeem-ln);
 }
-button.sadeem-color-well-active {
+window.sadeem-paint-window button.sadeem-color-well-active {
     box-shadow: 0 0 0 1.5px var(--sadeem-ai);
-    border-radius: 8px;
+    border-radius: 7px;
 }
 button.sadeem-swap-btn {
     min-width: 36px;
