@@ -1,0 +1,407 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<title>محرر صور سديم</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600&display=swap">
+<style>
+body{margin:0}a{color:inherit}a:hover{color:inherit}
+.b{border:0;background:transparent;color:inherit;font:inherit;padding:0;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:6px;border-radius:10px;white-space:nowrap;transition:background .15s,transform .09s}
+.f{background:var(--s2)}
+.p{background:var(--ac);color:#fff}
+.b:hover{background:var(--hover)}.p:hover{background:var(--ac);filter:brightness(1.15)}
+.b:active{transform:scale(.94)}
+.b:focus-visible,.sl:focus-within{outline:2px solid var(--ai);outline-offset:1px}
+@keyframes sdIn{from{opacity:0;transform:translateY(-6px)}to{opacity:1;transform:none}}
+@keyframes sdPop{from{opacity:0;transform:scale(.88)}to{opacity:1;transform:none}}
+@keyframes sdAnts{to{stroke-dashoffset:-16}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</helmet>
+<div dir="rtl" style="width:1366px;height:768px;position:relative;overflow:hidden;font-family:'IBM Plex Sans Arabic',sans-serif;font-size:13px;line-height:1.4;background:var(--cv);color:var(--tx);--cv:{{c.cv}};--s1:{{c.s1}};--s2:{{c.s2}};--hover:{{c.hover}};--ln:{{c.ln}};--tx:{{c.tx}};--t2:{{c.t2}};--t3:{{c.t3}};--sg:{{c.sg}};--ac:{{c.ac}};--ai:{{c.ai}};--as:{{c.as}};--glow:{{c.glow}}">
+
+<!-- لوحة العمل -->
+<div style="position:absolute;top:48px;left:0;right:0;bottom:0;background:radial-gradient(560px 460px at 59% 50%,var(--glow),transparent 72%)"></div>
+<div style="position:absolute;left:603px;top:108px;width:400px;height:600px;transform:scale({{zs}});box-shadow:0 24px 60px rgba(0,0,0,.35);background:repeating-conic-gradient(#8884 0 25%,#8882 0 50%) 0 0/20px 20px">
+  <div style="position:absolute;inset:0;filter:{{imgFilter}}">
+    <sc-if value="{{vBg}}" hint-placeholder-val="{{true}}">
+      <svg width="400" height="600" viewBox="0 0 400 600" style="position:absolute;inset:0" role="img" aria-label="كثبان عند الغروب">
+        <defs><linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#24183f"/><stop offset=".48" stop-color="#b4567a"/><stop offset=".66" stop-color="#f3b074"/><stop offset="1" stop-color="#f6c58a"/></linearGradient></defs>
+        <rect width="400" height="600" fill="url(#sky)"/>
+        <g fill="#fff"><circle cx="46" cy="52" r="1.4"/><circle cx="120" cy="30" r="1"/><circle cx="212" cy="66" r="1.2"/><circle cx="330" cy="40" r="1.5"/><circle cx="368" cy="118" r="1"/><circle cx="80" cy="132" r="1"/></g>
+        <circle cx="272" cy="330" r="48" fill="#ffe4b5"/>
+        <path d="M0 392C70 350 130 352 196 384C262 416 330 372 400 356V600H0Z" fill="#a24f62"/>
+        <path d="M0 452C84 404 150 428 214 460C290 498 344 446 400 434V600H0Z" fill="#6d2c48"/>
+        <path d="M0 520C62 486 128 462 208 494C286 526 340 540 400 512V600H0Z" fill="#371830"/>
+      </svg>
+    </sc-if>
+    <sc-if value="{{vTrav}}" hint-placeholder-val="{{true}}">
+      <svg width="400" height="600" viewBox="0 0 400 600" style="position:absolute;inset:0;filter:drop-shadow(0 0 6px rgba(255,214,160,.7))" aria-hidden="true">
+        <g fill="#17091a"><circle cx="152" cy="431" r="8"/><path d="M152 440c10 2 13 16 16 38l-7 1l-3 16h-5l-1-14l-4 14h-6l3-18l-7-2c3-18 5-33 14-35z"/><path d="M170 436l2 60h-2.4l-2-60z"/></g>
+      </svg>
+    </sc-if>
+  </div>
+  <div style="position:absolute;inset:0;pointer-events:none;mix-blend-mode:soft-light;background:{{warmColor}};opacity:{{warmOp}}"></div>
+  <sc-if value="{{vTitle}}" hint-placeholder-val="{{true}}">
+    <div style="position:absolute;top:96px;left:0;right:0;text-align:center;font-size:76px;font-weight:600;line-height:1.3;color:#fff4e4">رحلة</div>
+  </sc-if>
+  <sc-if value="{{oMove}}" hint-placeholder-val="{{false}}">
+    <svg width="400" height="600" viewBox="0 0 400 600" style="position:absolute;inset:0" aria-hidden="true"><rect x="132" y="418" width="46" height="82" fill="none" stroke="#fff"/><path d="M129 415h6v6h-6zM175 415h6v6h-6zM129 497h6v6h-6zM175 497h6v6h-6zM152 415h6v6h-6zM152 497h6v6h-6zM129 456h6v6h-6zM175 456h6v6h-6z" fill="#fff" stroke="#000" stroke-opacity=".4"/></svg>
+  </sc-if>
+  <sc-if value="{{oCrop}}" hint-placeholder-val="{{false}}">
+    <svg width="400" height="600" viewBox="0 0 400 600" style="position:absolute;inset:0" aria-hidden="true"><path d="M0 0h400v600H0zM30 70v480h340V70z" fill-rule="evenodd" fill="rgba(0,0,0,.6)"/><rect x="30" y="70" width="340" height="480" fill="none" stroke="#fff" stroke-width="1.5"/><path d="M143 70v480M257 70v480M30 230h340M30 390h340" stroke="#fff" stroke-opacity=".4" fill="none"/><path d="M28 92V68h24M348 68h24v24M372 528v24h-24M52 552H28v-24" stroke="#fff" stroke-width="4" fill="none"/></svg>
+  </sc-if>
+  <sc-if value="{{oSel}}" hint-placeholder-val="{{false}}">
+    <svg width="400" height="600" viewBox="0 0 400 600" style="position:absolute;inset:0" aria-hidden="true"><path d="{{selPath}}" fill="none" stroke="#000" stroke-width="1.5"/><path d="{{selPath}}" fill="none" stroke="#fff" stroke-width="1.5" stroke-dasharray="8 8" style="animation:sdAnts .8s linear infinite"/></svg>
+  </sc-if>
+  <sc-if value="{{oCursor}}" hint-placeholder-val="{{true}}">
+    <svg width="400" height="600" viewBox="0 0 400 600" style="position:absolute;inset:0" aria-hidden="true"><circle cx="262" cy="446" r="{{curR}}" fill="none" stroke="#fff" stroke-width="1.5"/><circle cx="262" cy="446" r="1.5" fill="#fff"/></svg>
+  </sc-if>
+  <sc-if value="{{oText}}" hint-placeholder-val="{{false}}">
+    <div style="position:absolute;left:112px;top:108px;width:176px;height:88px;border:1.5px dashed #fff"></div>
+  </sc-if>
+  <sc-if value="{{oShape}}" hint-placeholder-val="{{false}}">
+    <svg width="400" height="600" viewBox="0 0 400 600" style="position:absolute;inset:0" aria-hidden="true"><rect x="222" y="282" width="100" height="96" rx="18" fill="{{shapeFill}}" stroke="{{fg}}" stroke-width="4"/></svg>
+  </sc-if>
+  <sc-if value="{{oStep}}" hint-placeholder-val="{{false}}">
+    <svg width="400" height="600" viewBox="0 0 400 600" style="position:absolute;inset:0;font-family:sans-serif;font-weight:600" aria-hidden="true"><circle cx="152" cy="396" r="15" fill="#8b2142"/><text x="152" y="402" fill="#fff" font-size="16" text-anchor="middle">1</text><circle cx="272" cy="270" r="15" fill="#8b2142"/><text x="272" y="276" fill="#fff" font-size="16" text-anchor="middle">2</text></svg>
+  </sc-if>
+</div>
+
+<sc-if value="{{menuOpen}}" hint-placeholder-val="{{false}}"><button class="b" aria-label="إغلاق القائمة" onClick="{{closeAll}}" style="position:absolute;inset:0;width:100%;z-index:5;background:transparent;cursor:default"></button></sc-if>
+
+<!-- الرأس: صف واحد -->
+<div style="position:absolute;top:0;left:0;right:0;height:48px;background:var(--s1);display:flex;align-items:center;gap:2px;padding:0 10px;z-index:7">
+  <svg width="26" height="26" viewBox="0 0 24 24" aria-label="سديم" role="img" style="margin-left:8px"><rect width="24" height="24" rx="8" fill="var(--ac)"/><g fill="#fff"><circle cx="10" cy="14" r="5"/><circle cx="16.4" cy="10" r="2.9" opacity=".75"/><circle cx="12.6" cy="5.8" r="1.5" opacity=".5"/></g></svg>
+  <sc-for list="{{menus}}" as="m" hint-placeholder-count="7">
+    <div style="position:relative">
+      <button class="b" onClick="{{m.toggle}}" style="height:32px;padding:0 9px;{{m.style}}">{{m.name}}</button>
+      <sc-if value="{{m.open}}" hint-placeholder-val="{{false}}">
+        <div style="position:absolute;top:40px;right:0;width:250px;padding:6px;border-radius:16px;background:var(--s1);border:1px solid var(--ln);box-shadow:0 20px 48px rgba(0,0,0,.35);transform-origin:top right;animation:sdPop .24s cubic-bezier(.22,1,.36,1);z-index:9">
+          <sc-for list="{{m.items}}" as="it" hint-placeholder-count="5">
+            <button class="b" onClick="{{closeAll}}" style="width:100%;height:32px;justify-content:space-between;padding:0 10px"><span>{{it.name}}</span><span style="color:var(--t3);font-size:11px;direction:ltr">{{it.key}}</span></button>
+          </sc-for>
+        </div>
+      </sc-if>
+    </div>
+  </sc-for>
+  <div style="margin:0 auto;display:flex;align-items:center;gap:4px">
+    <div style="display:flex;align-items:center;gap:8px;height:32px;padding:0 12px 0 6px;border-radius:10px;background:var(--s2)">
+      <span title="تعديلات غير محفوظة" style="width:6px;height:6px;border-radius:3px;background:var(--ai)"></span><span style="font-weight:500">رحلة.ora</span>
+      <button class="b" aria-label="إغلاق اللسان" style="width:22px;height:22px;border-radius:7px"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg></button>
+    </div>
+    <button class="b" aria-label="لسان جديد" style="width:32px;height:32px"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+  </div>
+  <button class="b" aria-label="تراجع" title="تراجع Ctrl+Z" style="width:32px;height:32px"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 4l5 5-5 5M20 9H10a5.5 5.5 0 000 11h3"/></svg></button>
+  <button class="b" aria-label="إعادة" title="إعادة Ctrl+Y" style="width:32px;height:32px;color:var(--t3)"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 4L4 9l5 5M4 9h10a5.5 5.5 0 010 11h-3"/></svg></button>
+  <button class="b f" onClick="{{openAI}}" style="height:32px;padding:0 12px;margin:0 6px"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--ai)" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><path d="M11 4l1.8 5.200L18 11l-5.200 1.800L11 18l-1.800-5.200L4 11l5.200-1.800zM18.500 15l.8 2.200 2.200.8-2.200.8-.8 2.200-.8-2.200-2.200-.8 2.200-.8z"/></svg>أدوات الذكاء</button>
+  <button class="b p" onClick="{{toggleExport}}" style="height:32px;padding:0 18px;font-weight:600">تصدير</button>
+  <div style="width:1px;height:20px;background:var(--ln);margin:0 10px"></div>
+  <button class="b f" aria-label="تصغير" style="width:26px;height:26px;border-radius:13px;margin:0 2px"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M5 12h14"/></svg></button>
+  <button class="b f" aria-label="تكبير النافذة" style="width:26px;height:26px;border-radius:13px;margin:0 2px"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round" aria-hidden="true"><path d="M5 5h14v14H5z"/></svg></button>
+  <button class="b f" aria-label="إغلاق" style="width:26px;height:26px;border-radius:13px;margin:0 2px"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+</div>
+
+<!-- اللسان: خيارات الأداة سطح واحد يتشكّل -->
+<div style="position:absolute;top:48px;height:48px;left:{{tgLeft}}px;width:{{tgW}}px;background:var(--s1);border-radius:0 0 18px 18px;z-index:5;filter:drop-shadow(0 10px 18px rgba(0,0,0,.22));transition:left .36s cubic-bezier(.22,1,.36,1),width .36s cubic-bezier(.22,1,.36,1)">
+  <div style="position:absolute;top:0;left:-16px;width:16px;height:16px;background:radial-gradient(circle at 0 100%,transparent 15.500px,var(--s1) 16px)"></div>
+  <div style="position:absolute;top:0;right:-16px;width:16px;height:16px;background:radial-gradient(circle at 100% 100%,transparent 15.500px,var(--s1) 16px)"></div>
+  <div style="height:48px;overflow:hidden;display:flex;justify-content:center;align-items:center;padding-bottom:4px;box-sizing:border-box">
+
+  <sc-if value="{{tMove}}" hint-placeholder-val="{{false}}">
+    <div style="display:flex;align-items:center;gap:6px;animation:sdIn .3s .08s both">
+      <sc-for list="{{geo}}" as="g" hint-placeholder-count="5"><div style="display:flex;gap:6px;height:30px;align-items:center;padding:0 10px;border-radius:9px;background:var(--s2)"><span style="color:var(--t3)">{{g.k}}</span><span style="font-variant-numeric:tabular-nums">{{g.v}}</span></div></sc-for>
+      <div style="width:1px;height:20px;background:var(--ln);margin:0 4px"></div>
+      <sc-for list="{{flips}}" as="x" hint-placeholder-count="4"><button class="b" aria-label="{{x.name}}" title="{{x.name}}" style="width:30px;height:30px"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{x.d}}"/></svg></button></sc-for>
+    </div>
+  </sc-if>
+
+  <sc-if value="{{tSeg}}" hint-placeholder-val="{{false}}">
+    <div style="display:flex;gap:2px;padding:2px;border-radius:11px;background:var(--s2);margin-left:10px;animation:sdIn .3s .08s both">
+      <sc-for list="{{seg}}" as="o" hint-placeholder-count="4"><button class="b" onClick="{{o.pick}}" style="height:28px;padding:0 11px;border-radius:9px;{{o.style}}">{{o.name}}</button></sc-for>
+    </div>
+  </sc-if>
+
+  <sc-if value="{{tDrop1}}" hint-placeholder-val="{{true}}">
+    <button class="b f" onClick="{{toggleKinds}}" style="height:30px;padding:0 10px;margin-left:8px;animation:sdIn .3s .08s both">{{dropName}}<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M7 10l5 5 5-5"/></svg></button>
+  </sc-if>
+
+  <div style="display:flex;gap:8px;align-items:center">
+    <sc-for list="{{tSliders}}" as="s" hint-placeholder-count="2">
+      <div class="sl" style="position:relative;width:{{s.px}}px;height:30px;border-radius:10px;background:var(--s2);overflow:hidden">
+        <div style="position:absolute;top:0;bottom:0;right:{{s.r}}%;width:{{s.w}}%;background:var(--as)"></div>
+        <div style="position:absolute;inset:0;display:flex;align-items:center;justify-content:space-between;padding:0 10px"><span>{{s.label}}</span><span style="font-variant-numeric:tabular-nums;color:var(--tx);opacity:.75;direction:ltr">{{s.val}}</span></div>
+        <input type="range" aria-label="{{s.label}}" min="{{s.min}}" max="{{s.max}}" value="{{s.v}}" onChange="{{s.set}}" style="position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:ew-resize">
+      </div>
+    </sc-for>
+  </div>
+
+  <sc-if value="{{tStyles}}" hint-placeholder-val="{{false}}">
+    <div style="display:flex;gap:2px;margin-right:8px;animation:sdIn .3s .08s both">
+      <sc-for list="{{styles}}" as="o" hint-placeholder-count="4"><button class="b" onClick="{{o.pick}}" style="height:30px;min-width:30px;padding:0 8px;{{o.style}}">{{o.name}}</button></sc-for>
+    </div>
+  </sc-if>
+
+  <sc-if value="{{tHint}}" hint-placeholder-val="{{false}}"><span style="color:var(--t2);margin:0 8px;white-space:nowrap;animation:sdIn .3s .08s both">{{hint}}</span></sc-if>
+
+  <div style="display:flex;gap:4px;margin-right:8px">
+    <sc-for list="{{actions}}" as="a" hint-placeholder-count="1"><button class="b {{a.cls}}" onClick="{{a.run}}" style="height:30px;padding:0 12px">{{a.name}}</button></sc-for>
+  </div>
+
+  <sc-if value="{{tAI}}" hint-placeholder-val="{{false}}">
+    <div style="display:flex;align-items:center;gap:12px;animation:sdIn .3s both">
+      <span style="white-space:nowrap">{{aiName}}</span>
+      <div style="width:180px;height:6px;border-radius:3px;background:var(--s2);overflow:hidden"><div style="height:6px;width:{{aiP}}%;background:var(--ai);transition:width .12s linear"></div></div>
+      <span style="font-variant-numeric:tabular-nums;color:var(--t2);width:34px">{{aiP}}%</span>
+      <button class="b" onClick="{{cancelAI}}" style="height:30px;padding:0 10px">إلغاء</button>
+    </div>
+  </sc-if>
+  <sc-if value="{{tDone}}" hint-placeholder-val="{{false}}">
+    <div style="display:flex;align-items:center;gap:10px;animation:sdPop .3s cubic-bezier(.34,1.56,.64,1)">
+      <span style="width:22px;height:22px;border-radius:11px;background:var(--ac);color:#fff;display:flex;align-items:center;justify-content:center"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5 9-10"/></svg></span>
+      <span style="white-space:nowrap">{{doneMsg}}</span>
+      <button class="b f" onClick="{{cancelAI}}" style="height:30px;padding:0 12px">تراجع</button>
+    </div>
+  </sc-if>
+  </div>
+</div>
+
+<sc-if value="{{kindsOpen}}" hint-placeholder-val="{{false}}">
+  <div style="position:absolute;top:104px;left:603px;width:400px;box-sizing:border-box;padding:8px;border-radius:18px;background:var(--s1);border:1px solid var(--ln);box-shadow:0 20px 48px rgba(0,0,0,.35);display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;z-index:6;transform-origin:top center;animation:sdPop .26s cubic-bezier(.22,1,.36,1)">
+    <sc-for list="{{kinds}}" as="k" hint-placeholder-count="12"><button class="b" onClick="{{k.pick}}" style="height:34px;{{k.style}}">{{k.name}}</button></sc-for>
+  </div>
+</sc-if>
+
+<!-- عمود الأدوات -->
+<div style="position:absolute;right:8px;top:56px;width:48px;box-sizing:border-box;padding:6px;border-radius:18px;background:var(--s1);display:flex;flex-direction:column;gap:2px;z-index:4">
+  <sc-for list="{{rail}}" as="t" hint-placeholder-count="11">
+    <div style="display:flex;flex-direction:column">
+      <sc-if value="{{t.sep}}" hint-placeholder-val="{{false}}"><div style="height:1px;background:var(--ln);margin:3px 6px 5px"></div></sc-if>
+      <button class="b" aria-label="{{t.name}}" title="{{t.name}}" aria-pressed="{{t.on}}" onClick="{{t.pick}}" style="position:relative;width:36px;height:36px;border-radius:12px;{{t.style}}">
+        <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{t.d}}"/></svg>
+        <sc-if value="{{t.more}}" hint-placeholder-val="{{false}}"><span style="position:absolute;left:4px;bottom:4px;width:0;height:0;border-left:5px solid currentColor;border-top:5px solid transparent;opacity:.6"></span></sc-if>
+      </button>
+    </div>
+  </sc-for>
+  <div style="height:1px;background:var(--ln);margin:3px 6px 6px"></div>
+  <div style="position:relative;height:42px">
+    <button class="b" aria-label="اللون الثانوي" onClick="{{swap}}" style="position:absolute;left:3px;bottom:0;width:24px;height:24px;border-radius:8px;background:{{bg}};box-shadow:0 0 0 2px var(--s1),0 0 0 3px var(--ln)"></button>
+    <button class="b" aria-label="اللون الأساسي" onClick="{{togglePal}}" style="position:absolute;right:3px;top:0;width:24px;height:24px;border-radius:8px;background:{{fg}};box-shadow:0 0 0 2px var(--s1),0 0 0 3px var(--ln)"></button>
+  </div>
+  <button class="b" aria-label="تبديل اللونين" title="تبديل اللونين X" onClick="{{swap}}" style="width:36px;height:26px;color:var(--t2)"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 3l4 4-4 4M21 7H9M7 13l-4 4 4 4M3 17h12"/></svg></button>
+</div>
+<sc-if value="{{palOpen}}" hint-placeholder-val="{{false}}">
+  <div style="position:absolute;right:64px;top:400px;width:196px;box-sizing:border-box;padding:10px;border-radius:18px;background:var(--s1);border:1px solid var(--ln);box-shadow:0 20px 48px rgba(0,0,0,.35);z-index:6;transform-origin:center right;animation:sdPop .24s cubic-bezier(.22,1,.36,1)">
+    <div style="display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px">
+      <sc-for list="{{swatches}}" as="w" hint-placeholder-count="20"><button class="b" aria-label="{{w.hex}}" onClick="{{w.pick}}" style="height:30px;border-radius:9px;background:{{w.hex}};box-shadow:inset 0 0 0 1px var(--ln)"></button></sc-for>
+    </div>
+    <div style="margin-top:8px;height:30px;border-radius:9px;background:var(--s2);display:flex;align-items:center;justify-content:center;direction:ltr;font-variant-numeric:tabular-nums">{{fg}}</div>
+  </div>
+</sc-if>
+
+<!-- المفتّش -->
+<div style="position:absolute;left:8px;top:56px;bottom:8px;width:288px;box-sizing:border-box;padding:8px;border-radius:18px;background:var(--s1);display:flex;flex-direction:column;gap:8px;z-index:4">
+  <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:2px;padding:2px;border-radius:11px;background:var(--s2)">
+    <sc-for list="{{tabs}}" as="o" hint-placeholder-count="2"><button class="b" onClick="{{o.pick}}" style="height:28px;border-radius:9px;{{o.style}}">{{o.name}}</button></sc-for>
+  </div>
+  <sc-if value="{{isLayers}}" hint-placeholder-val="{{true}}">
+    <div style="display:flex;flex-direction:column;gap:8px;animation:sdIn .28s both">
+      <div style="display:flex;gap:6px">
+        <button class="b f" aria-label="وضع المزج" style="height:30px;padding:0 10px">عادي<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M7 10l5 5 5-5"/></svg></button>
+        <div class="sl" style="position:relative;flex:1;height:30px;border-radius:10px;background:var(--s2);overflow:hidden">
+          <div style="position:absolute;top:0;bottom:0;right:0;width:{{lop.v}}%;background:var(--as)"></div>
+          <div style="position:absolute;inset:0;display:flex;align-items:center;justify-content:space-between;padding:0 10px"><span>عتامة الطبقة</span><span style="color:var(--tx);opacity:.75">{{lop.v}}%</span></div>
+          <input type="range" aria-label="عتامة الطبقة" min="0" max="100" value="{{lop.v}}" onChange="{{lop.set}}" style="position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:ew-resize">
+        </div>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:2px">
+        <sc-for list="{{layers}}" as="l" hint-placeholder-count="4">
+          <div style="display:flex;align-items:center;gap:8px;height:44px;padding:0 4px;border-radius:12px;{{l.style}}">
+            <button class="b" aria-label="إظهار أو إخفاء {{l.name}}" onClick="{{l.eye}}" style="width:28px;height:28px;color:{{l.eyeColor}}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="{{l.eyeD}}"/></svg></button>
+            <button class="b" onClick="{{l.pick}}" style="flex:1;height:44px;justify-content:flex-start;gap:8px;background:transparent">
+              <span style="width:32px;height:32px;border-radius:8px;flex:none;display:flex;align-items:center;justify-content:center;font-size:15px;font-weight:600;background:{{l.thumb}};color:#fff">{{l.glyph}}</span>
+              <span style="font-weight:500">{{l.name}}</span>
+            </button>
+            <span style="font-size:11px;color:var(--t2);padding-left:8px;white-space:nowrap">{{l.tag}}</span>
+          </div>
+        </sc-for>
+      </div>
+      <div style="display:flex;justify-content:space-between;padding:0 2px">
+        <sc-for list="{{layerActs}}" as="x" hint-placeholder-count="6"><button class="b" aria-label="{{x.name}}" title="{{x.name}}" style="width:36px;height:30px"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{x.d}}"/></svg></button></sc-for>
+      </div>
+      <div style="height:1px;background:var(--ln)"></div>
+      <div style="display:flex;justify-content:space-between;align-items:center;padding:0 4px">
+        <span style="font-weight:600">{{propTitle}}</span>
+        <button class="b" onClick="{{resetAdj}}" style="height:24px;padding:0 8px;font-size:12px;color:var(--ai)">إعادة ضبط</button>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:4px">
+        <sc-for list="{{props}}" as="s" hint-placeholder-count="7">
+          <div class="sl" style="position:relative;height:28px;border-radius:9px;background:var(--s2);overflow:hidden">
+            <div style="position:absolute;top:0;bottom:0;right:{{s.r}}%;width:{{s.w}}%;background:var(--as)"></div>
+            <div style="position:absolute;inset:0;display:flex;align-items:center;justify-content:space-between;padding:0 10px"><span>{{s.label}}</span><span style="font-variant-numeric:tabular-nums;color:var(--tx);opacity:.75;direction:ltr">{{s.val}}</span></div>
+            <input type="range" aria-label="{{s.label}}" min="{{s.min}}" max="{{s.max}}" value="{{s.v}}" onChange="{{s.set}}" style="position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:ew-resize">
+          </div>
+        </sc-for>
+      </div>
+    </div>
+  </sc-if>
+  <sc-if value="{{isAI}}" hint-placeholder-val="{{false}}">
+    <div style="display:flex;flex-direction:column;gap:6px;animation:sdIn .28s both">
+      <sc-for list="{{aiTools}}" as="a" hint-placeholder-count="5">
+        <div style="display:flex;align-items:center;gap:10px;padding:10px;border-radius:12px;background:var(--s2)">
+          <div style="flex:1;display:flex;flex-direction:column"><span style="font-weight:600">{{a.name}}</span><span style="font-size:11px;color:var(--t2)">{{a.note}}</span></div>
+          <button class="b p" onClick="{{a.run}}" style="height:28px;padding:0 12px">{{a.verb}}</button>
+        </div>
+      </sc-for>
+      <span style="font-size:11px;color:var(--t3);padding:4px">تعمل على جهازك. يُنزَّل النموذج مرة واحدة.</span>
+    </div>
+  </sc-if>
+</div>
+
+<!-- كبسولة الحالة -->
+<div style="position:absolute;bottom:12px;left:653px;width:300px;height:36px;border-radius:14px;background:var(--s1);display:flex;align-items:center;justify-content:center;gap:4px;z-index:4;font-variant-numeric:tabular-nums">
+  <span style="color:var(--t2);direction:ltr;margin-left:8px">800 × 1200</span>
+  <div style="width:1px;height:16px;background:var(--ln);margin:0 4px"></div>
+  <button class="b" aria-label="تصغير العرض" onClick="{{zoomOut}}" style="width:28px;height:28px;font-size:16px">−</button>
+  <span style="width:38px;text-align:center">{{zoom}}%</span>
+  <button class="b" aria-label="تكبير العرض" onClick="{{zoomIn}}" style="width:28px;height:28px;font-size:16px">+</button>
+  <button class="b" onClick="{{fit}}" style="height:28px;padding:0 8px">ملاءمة</button>
+</div>
+
+<sc-if value="{{exportOpen}}" hint-placeholder-val="{{false}}">
+  <div style="position:absolute;top:56px;left:100px;width:300px;box-sizing:border-box;padding:12px;border-radius:18px;background:var(--s1);border:1px solid var(--ln);box-shadow:0 24px 60px rgba(0,0,0,.45);display:flex;flex-direction:column;gap:10px;z-index:8;transform-origin:top left;animation:sdPop .28s cubic-bezier(.22,1,.36,1)">
+    <span style="font-weight:600;font-size:15px">تصدير صورة</span>
+    <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px">
+      <sc-for list="{{formats}}" as="o" hint-placeholder-count="6"><button class="b f" onClick="{{o.pick}}" style="height:32px;{{o.style}}">{{o.name}}</button></sc-for>
+    </div>
+    <span style="font-size:12px;color:var(--t2)">{{fmtNote}}</span>
+    <div style="display:flex;justify-content:space-between;font-size:12px;color:var(--t2)"><span>الأبعاد <span style="direction:ltr;unicode-bidi:isolate">800 × 1200</span></span><span>الحجم التقريبي 184 ك.ب</span></div>
+    <button class="b p" onClick="{{doExport}}" style="height:36px;font-weight:600">تصدير {{fmt}}</button>
+  </div>
+</sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["dark","light"],"default":"dark"},"accent":{"editor":"color","options":["#8B2142","#1F5FBF","#0F766E","#6B3FA8"],"default":"#8B2142"},"start":{"editor":null},"variant":{"editor":null},"$preview":{"width":1366,"height":768}}'>
+class Component extends DCLogic {
+  state = { tool:'brush', sel:'rect', er:'erase', fil:'bucket', blur:'soft', shp:'outline', ratio:'4:3', tab:'layers', layer:'adj', hidden:{}, menu:null, exp:false, fmt:'PNG', ai:null, pal:false, kinds:false, kind:'فرشاة ناعمة', fg:'#FFD9A0', bg:'#371830', size:48, op:100, str:50, tol:96, font:42, sw:4, step:28, zoom:50, lop:100, bold:true, ital:false, und:false, adj:{exp:0,bri:4,con:8,sat:12,war:30,sha:10,hig:-14}, fx:{sh:40,gl:60,st:0} };
+  componentWillUnmount(){ clearInterval(this.iv); clearTimeout(this.to); }
+  stop(){ clearInterval(this.iv); clearTimeout(this.to); this.setState({ai:null}); }
+  done(msg){ this.setState({ai:{done:true,msg}}); this.to=setTimeout(()=>this.setState({ai:null}),3500); }
+  run(name,msg){
+    this.stop();
+    if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) { this.done(msg); return; }
+    this.setState({ai:{name,p:0},kinds:false,menu:null});
+    this.iv=setInterval(()=>{ const p=(this.state.ai?this.state.ai.p:0)+4; if(p>=100){clearInterval(this.iv);this.done(msg);} else this.setState({ai:{name,p}}); },90);
+  }
+  slider(label,v,min,max,set,px,suffix){
+    let r=0,w=(v-min)/(max-min)*100;
+    if(min<0){ w=Math.abs(v)/(max-min)*100; r=v>=0?50:50-w; }
+    return {label,v,min,max,px,r,w,val:(min<0&&v>0?'+':'')+v+(suffix||''),set:(e)=>set(Number(e.target.value))};
+  }
+  pill(on){ return on?'background:var(--sg);box-shadow:0 1px 4px rgba(0,0,0,.22);font-weight:600':''; }
+  preset(){
+    if(this._init) return; this._init=true;
+    const p=this.props.start, q=this.props.variant;
+    if(p==='ai') this.state.ai={name:'أزيل العنصر وأبني الخلفية',p:62};
+    else if(p==='done') this.state.ai={done:true,msg:'أُزيلت الخلفية كقناع'};
+    else if(p){ this.state.tool=p; const k={select:'sel',eraser:'er',fill:'fil',blur:'blur'}[p]; if(q&&k) this.state[k]=q; }
+  }
+  renderVals(){
+    this.preset();
+    const S=this.state, dark=(this.props.theme??'dark')!=='light', ac=this.props.accent??'#8B2142';
+    const c = dark
+      ? {cv:'#100E13',s1:'#1E1A23',s2:'#2A2531',hover:'#362F40',ln:'rgba(240,232,246,.10)',tx:'#F1ECF4',t2:'#ADA5B7',t3:'#948C9F',sg:'#453D51',ac,ai:'color-mix(in srgb,'+ac+' 46%,white)',as:'color-mix(in srgb,'+ac+' 70%,transparent)',glow:'color-mix(in srgb,'+ac+' 17%,transparent)'}
+      : {cv:'#E4E0E8',s1:'#FCFBFD',s2:'#EFEBF3',hover:'#E4DEEA',ln:'rgba(40,22,52,.12)',tx:'#211B28',t2:'#564E60',t3:'#696173',sg:'#FFFFFF',ac,ai:ac,as:'color-mix(in srgb,'+ac+' 20%,transparent)',glow:'color-mix(in srgb,'+ac+' 12%,transparent)'};
+    const set=(o)=>this.setState(o);
+    const P={move:'M12 3v18M3 12h18M9.500 5.500L12 3l2.500 2.500M9.500 18.500L12 21l2.500-2.500M5.500 9.500L3 12l2.500 2.500M18.500 9.500L21 12l-2.500 2.500',
+      crop:'M7 3v14h14M3 7h14v14', rect:'M4 7V4h3M10 4h4M17 4h3v3M20 10v4M20 17v3h-3M14 20h-4M7 20H4v-3M4 14v-4',
+      lasso:'M12 4c4.400 0 8 2.500 8 5.500S16.400 15 12 15s-8-2.500-8-5.500S7.600 4 12 4zM7.500 14c-2 1.500-1 3 .500 3.500 2 .700 1 2.500-1 3.500',
+      wand:'M4 20L14 10M16 3v3M21 9h-3M19.500 4.500l-2 2M10.500 4.500l1.500 1.500M19.500 13.500L18 12',
+      smart:'M10 4l1.700 4.300L16 10l-4.300 1.700L10 16l-1.700-4.300L4 10l4.300-1.700zM18 15l.800 2.200L21 18l-2.200.800L18 21l-.800-2.200L15 18l2.200-.800z',
+      brush:'M18 3.500a1.800 1.800 0 012.600 2.600L12 15l-3-3zM9 14c-2.500 0-3.500 1.500-3.500 3.200 0 1.200-.800 2.200-2 2.800 3.800 1 7.500-.200 7.500-3.500z',
+      erase:'M8 20h12M5.500 16.500l9-9a2 2 0 012.800 0l1.700 1.700a2 2 0 010 2.800L11 20H9zM10 12l4.500 4.500',
+      magic:'M8 20h12M5.500 16.500l8-8 5 5L12 20H9zM18 3v4M20 5h-4M6 6v2M7 7H5',
+      blur:'M12 3.500c3.500 4.200 6 7.300 6 10.500a6 6 0 01-12 0c0-3.200 2.500-6.300 6-10.500zM9 14.500a3 3 0 002.500 3',
+      bucket:'M4 11l7-7 7 7-7 7zM4 11h14M20 15s1.500 2.200 1.500 3.200a1.500 1.500 0 01-3 0c0-1 1.500-3.200 1.500-3.200z',
+      grad:'M4 4h16v16H4zM9 4v16M13 4v16M16 4v16', text:'M5 7V4h14v3M12 4v16M9 20h6',
+      shape:'M4 4h9v9H4zM15.500 20a4.500 4.500 0 100-9 4.500 4.500 0 000 9z', step:'M12 21a9 9 0 100-18 9 9 0 000 18zM10.500 9.500L12.500 8v8',
+      drop:'M14 7l3 3M15.500 5.500a2.100 2.100 0 013 3L17 10l-3-3zM14 7l-8.500 8.500V19H9l8.500-8.500'};
+    const selI={rect:'rect',lasso:'lasso',wand:'wand',smart:'smart'}[S.sel];
+    const T=[['move','التحريك (V)','move'],['crop','القص (C)','crop'],['select','أدوات التحديد (M)',selI,1,1],['brush','الفرشاة (B)','brush',0,1],['eraser','الممحاة (E)',S.er,1],['blur','التمويه','blur'],['fill','التعبئة والتدرج (G)',S.fil,1,1],['text','النص (T)','text',0,1],['shape','الأشكال (U)','shape'],['step','أرقام الخطوات','step'],['drop','القطارة (I)','drop',0,1]];
+    const rail=T.map(([id,name,ic,more,sep])=>({name,d:P[ic],more:!!more,sep:!!sep,on:S.tool===id,style:S.tool===id?'background:var(--ac);color:#fff':'',pick:()=>{this.stop();set({tool:id,kinds:false,pal:false,menu:null});}}));
+    const M=[['ملف',[['لوحة جديدة','Ctrl+N'],['فتح…','Ctrl+O'],['إدراج صورة كطبقة…',''],['حفظ المشروع (.ora)','Ctrl+S'],['تصدير صورة…','Ctrl+E'],['طباعة…','Ctrl+P']]],
+      ['تحرير',[['تراجع','Ctrl+Z'],['إعادة','Ctrl+Y'],['قص','Ctrl+X'],['نسخ','Ctrl+C'],['لصق','Ctrl+V'],['حذف','Del']]],
+      ['صورة',[['تغيير الحجم والإمالة…',''],['تدوير 90° يميناً',''],['تدوير 180°',''],['قلب أفقي',''],['قلب عمودي','']]],
+      ['طبقة',[['إضافة طبقة',''],['تكرار الطبقة','Ctrl+J'],['إضافة طبقة تعديل',''],['مؤثرات الطبقة (fx)…',''],['تحويل الطبقة','Ctrl+T'],['دمج للأسفل',''],['تسطيح جميع الطبقات','']]],
+      ['تحديد',[['تحديد الكل','Ctrl+A'],['إلغاء التحديد','Ctrl+D'],['عكس التحديد','Ctrl+I']]],
+      ['فلاتر',[['تمويه غاوسي…',''],['زيادة الحدة',''],['عكس الألوان',''],['تدرج رمادي',''],['سيبيا دافئ','']]],
+      ['عرض',[['إظهار المساطر','Ctrl+R'],['إظهار الشبكة','Ctrl+\''],['ملاءمة للنافذة','Ctrl+0'],['الحجم الحقيقي','Ctrl+1']]]];
+    const menus=M.map(([name,items],i)=>({name,open:S.menu===i,style:S.menu===i?'background:var(--s2)':'',toggle:()=>set({menu:S.menu===i?null:i,exp:false,kinds:false,pal:false}),items:items.map(([n,key])=>({name:n,key}))}));
+
+    const ai=S.ai, idle=!ai, t=idle?S.tool:null;
+    let seg=null, sliders=[], actions=[], styles=null, hint='', dropName='', geo=[], flips=[];
+    const segOf=(key,opts)=>opts.map(([v,name])=>({name,style:this.pill(S[key]===v),pick:()=>set({[key]:v})}));
+    const size=()=>this.slider('الحجم',S.size,1,120,(v)=>set({size:v}),150,' px');
+    let W=420;
+    if(t==='move'){ W=640; geo=[['س','132'],['ص','418'],['ع','46'],['ر','82'],['∠','0°']].map(([k,v])=>({k,v}));
+      flips=[['تدوير لليسار','M5 9a7.500 7.500 0 1114 3M5 4v5h5'],['تدوير لليمين','M19 9a7.500 7.500 0 10-14 3M19 4v5h-5'],['قلب أفقي','M12 3v18M8 7l-5 5 5 5zM16 7l5 5-5 5z'],['قلب عمودي','M3 12h18M7 8l5-5 5 5zM7 16l5 5 5-5z']].map(([name,d])=>({name,d})); }
+    if(t==='crop'){ W=510; seg=segOf('ratio',[['free','حر'],['1:1','1:1'],['4:3','4:3'],['16:9','16:9']]); actions=[{name:'إلغاء',cls:'',run:()=>set({tool:'move'})},{name:'تطبيق القص ⏎',cls:'p',run:()=>{set({tool:'move'});this.done('طُبّق القص');}}]; }
+    if(t==='select'){ seg=segOf('sel',[['rect','مستطيل'],['lasso','حر'],['wand','العصا السحرية'],['smart','ذكي']]);
+      if(S.sel==='wand'){ W=600; sliders=[this.slider('السماحية',S.tol,0,255,(v)=>set({tol:v}),160)]; actions=[{name:'قناع من التحديد',cls:'f',run:()=>this.done('أُضيف قناع للطبقة')}]; }
+      else if(S.sel==='smart'){ W=580; hint='انقر على العنصر. Shift للإضافة'; }
+      else { W=600; actions=[{name:'عكس',cls:'',run:()=>{}},{name:'إلغاء التحديد',cls:'',run:()=>{}},{name:'قناع من التحديد',cls:'f',run:()=>this.done('أُضيف قناع للطبقة')}]; } }
+    if(t==='brush'){ W=510; dropName=S.kind; sliders=[size(),this.slider('الشفافية',S.op,0,100,(v)=>set({op:v}),150,'%')]; }
+    if(t==='eraser'){ seg=segOf('er',[['erase','ممحاة'],['magic','ممحاة سحرية']]);
+      if(S.er==='erase'){ W=430; sliders=[size()]; } else { W=600; sliders=[size()]; actions=[{name:'إزالة ذكية ⏎',cls:'p',run:()=>this.run('أزيل العنصر وأبني الخلفية','أُزيل العنصر')}]; } }
+    if(t==='blur'){ W=530; seg=segOf('blur',[['soft','تمويه ناعم'],['pix','تعتيم بكسلي']]); sliders=[size(),this.slider('الشدة',S.str,1,100,(v)=>set({str:v}),130)]; }
+    if(t==='fill'){ seg=segOf('fil',[['bucket','دلو التعبئة'],['grad','تدرج لوني']]);
+      if(S.fil==='bucket'){ W=440; sliders=[this.slider('السماحية',S.tol,0,255,(v)=>set({tol:v}),160)]; } else { W=440; hint='اسحب على اللوحة من اللون الأول إلى الثاني'; W=520; } }
+    if(t==='text'){ W=610; dropName='IBM Plex Sans'; sliders=[this.slider('الحجم',S.font,8,200,(v)=>set({font:v}),130,' pt')];
+      styles=[['bold','عريض'],['ital','مائل'],['und','تسطير']].map(([k,name])=>({name,style:this.pill(S[k]),pick:()=>set({[k]:!S[k]})}));
+      actions=[{name:'تثبيت النص',cls:'p',run:()=>this.done('ثُبّت النص كطبقة')}]; }
+    if(t==='shape'){ W=600; dropName='مستطيل دائري'; styles=[['outline','مفرّغ'],['fill','مصمت'],['both','حد وتعبئة']].map(([v,name])=>({name,style:this.pill(S.shp===v),pick:()=>set({shp:v})})); sliders=[this.slider('السماكة',S.sw,1,40,(v)=>set({sw:v}),130,' px')]; }
+    if(t==='step'){ W=430; hint='الرقم التالي 3'; sliders=[this.slider('الحجم',S.step,12,80,(v)=>set({step:v}),140,' px')]; actions=[{name:'إعادة الترقيم',cls:'f',run:()=>{}}]; }
+    if(t==='drop'){ W=360; hint='انقر على اللوحة لالتقاط لون'; }
+    if(ai){ W=ai.done?340:500; }
+
+    const tabs=[['layers','الطبقات'],['ai','الذكاء']].map(([v,name])=>({name,style:this.pill(S.tab===v),pick:()=>set({tab:v})}));
+    const L=[['title','عنوان «رحلة»','نص','linear-gradient(135deg,#5b3a6e,#b4567a)','ر'],['adj','دفء المساء','تعديل','linear-gradient(90deg,#f3b074 50%,#3a2b52 50%)',''],['trav','المسافر','قناع، fx','radial-gradient(circle,#17091a 35%,#f3b074 38%)',''],['bg','الخلفية','مقفلة','linear-gradient(#24183f,#f3b074 60%,#6d2c48 62%)','']];
+    const layers=L.map(([id,name,tag,thumb,glyph])=>{const vis=!S.hidden[id];return {name,tag,thumb,glyph,style:S.layer===id?'background:var(--as)':'',eyeColor:vis?'var(--tx)':'var(--t3)',eyeD:vis?'M2 12s3.500-6 10-6 10 6 10 6-3.500 6-10 6S2 12 2 12zM12 9a3 3 0 100 6 3 3 0 000-6z':'M3 12c3 4 6 5 9 5s6-1 9-5M5 15l-2 2M12 17v3M19 15l2 2',eye:()=>set({hidden:{...S.hidden,[id]:vis}}),pick:()=>set({layer:id})};});
+    const layerActs=[['طبقة جديدة','M12 5v14M5 12h14'],['طبقة تعديل','M12 3a9 9 0 100 18 9 9 0 000-18zM12 3v18M12 8h6.500M12 12h9M12 16h6.500'],['قناع','M4 5h16v14H4zM12 9a3 3 0 100 6 3 3 0 000-6z'],['مؤثرات fx','M5 20c3 0 3-16 8-16M7 10h6M14 13l6 7M20 13l-6 7'],['تكرار','M9 9h11v11H9zM5 15H4V4h11v1'],['حذف','M5 7h14M10 4h4M7 7l1 13h8l1-13M10 11v6M14 11v6']].map(([name,d])=>({name,d}));
+    const isAdj=S.layer==='adj';
+    const adjS=(k,label)=>this.slider(label,S.adj[k],-100,100,(v)=>set({adj:{...S.adj,[k]:v}}));
+    const fxS=(k,label)=>this.slider(label,S.fx[k],0,100,(v)=>set({fx:{...S.fx,[k]:v}}),0,'%');
+    const props=isAdj?[adjS('exp','التعريض'),adjS('bri','السطوع'),adjS('con','التباين'),adjS('sat','التشبع'),adjS('war','الدفء'),adjS('sha','الظلال'),adjS('hig','الإضاءات')]:[fxS('sh','ظل خارجي'),fxS('gl','توهّج خارجي'),fxS('st','حد خارجي')];
+    const aiTools=[['إزالة الخلفية','تُطبَّق قناعاً، والأصل يبقى','تشغيل','أعزل العنصر عن الخلفية','أُزيلت الخلفية كقناع'],['الممحاة السحرية','لوّن فوق ما لا تريده','ابدأ','أزيل العنصر','أُزيل العنصر'],['التحديد الذكي','انقر فيتحدد العنصر','ابدأ','أحلّل عناصر الصورة','الأداة جاهزة'],['تكبير فائق','2× أو 4× مع تفاصيل أوضح','تكبير','أكبّر الصورة','كُبّرت الصورة 2×'],['ضبابية العمق','عزل بؤري للخلفية','ضبط','أحسب خريطة العمق','طُبّقت ضبابية العمق']].map(([name,note,verb,p,m])=>({name,note,verb,run:()=>this.run(p,m)}));
+
+    const A=isAdj?S.adj:S.adj, on=!S.hidden.adj;
+    const imgFilter=on?'brightness('+(1+(A.exp+A.bri)/300+A.sha/600)+') contrast('+(1+A.con/220-A.hig/900)+') saturate('+(1+A.sat/110)+')':'none';
+    const kindsList=['قلم رصاص','فرشاة ناعمة','خط عربي ١','خط عربي ٢','بخاخ','زيت','طباشير','ماركر','ألوان مائية','تظليل','تمويه','ممحاة'];
+    const selPath={rect:'M128 414h56v92h-56z',lasso:'M152 418c18 2 24 30 22 60c-2 20-14 24-24 24c-14-2-20-14-16-40c2-24 6-44 18-44z',wand:'M152 423l9 8l-4 9l8 14l5 26l-8 4l-3 14h-6l-3-12l-4 12h-7l2-18l-7-3l5-24l8-13l-4-9z',smart:'M152 423l9 8l-4 9l8 14l5 26l-8 4l-3 14h-6l-3-12l-4 12h-7l2-18l-7-3l5-24l8-13l-4-9z'}[S.sel];
+    return { c, rail, menus, menuOpen:S.menu!==null||S.exp||S.pal||S.kinds, closeAll:()=>set({menu:null,exp:false,pal:false,kinds:false}),
+      tgW:W, tgLeft:803-W/2,
+      tMove:t==='move', geo, flips, tSeg:!!seg, seg:seg||[], tDrop1:!!dropName, dropName, tSliders:sliders, tStyles:!!styles, styles:styles||[], tHint:!!hint, hint, actions,
+      tAI:!!(ai&&!ai.done), aiName:ai&&ai.name, aiP:ai&&ai.p, tDone:!!(ai&&ai.done), doneMsg:ai&&ai.msg, cancelAI:()=>this.stop(),
+      toggleKinds:()=>{ if(S.tool==='brush') set({kinds:!S.kinds,pal:false,menu:null}); }, kindsOpen:S.kinds&&t==='brush', kinds:kindsList.map((name)=>({name,style:S.kind===name?'background:var(--ac);color:#fff':'',pick:()=>set({kind:name,kinds:false})})),
+      fg:S.fg, bg:S.bg, swap:()=>set({fg:S.bg,bg:S.fg}), togglePal:()=>set({pal:!S.pal,kinds:false,menu:null}), palOpen:S.pal,
+      swatches:['#000000','#6B6B6B','#B8B8B8','#FFFFFF','#8B2142','#D93025','#F2711C','#FBBC04','#FFD9A0','#7A4A2B','#1E8E3E','#0F766E','#12A4D9','#1F5FBF','#24183F','#6B3FA8','#B4567A','#F28BA8','#371830','#A8D5BA'].map((hex)=>({hex,pick:()=>set({fg:hex,pal:false})})),
+      tabs, isLayers:S.tab==='layers', isAI:S.tab==='ai', openAI:()=>set({tab:'ai',menu:null,exp:false}), aiTools,
+      lop:{v:S.lop,set:(e)=>set({lop:Number(e.target.value)})}, layers, layerActs, props,
+      propTitle:isAdj?'دفء المساء':'مؤثرات الطبقة', resetAdj:()=>isAdj?set({adj:{exp:0,bri:0,con:0,sat:0,war:0,sha:0,hig:0}}):set({fx:{sh:0,gl:0,st:0}}),
+      vBg:!S.hidden.bg, vTrav:!S.hidden.trav, vTitle:!S.hidden.title, imgFilter, warmColor:A.war>=0?'#ff8a2a':'#2a7bff', warmOp:on?Math.abs(A.war)/110:0,
+      oMove:t==='move', oCrop:t==='crop', oSel:t==='select', selPath, oCursor:t==='brush'||t==='eraser'||t==='blur', curR:Math.max(3,S.size*0.7), oText:t==='text', oShape:t==='shape', oStep:t==='step', shapeFill:S.shp==='outline'?'none':(S.shp==='fill'?S.fg:S.bg),
+      zoom:S.zoom, zs:S.zoom/50, zoomIn:()=>set({zoom:Math.min(90,S.zoom+10)}), zoomOut:()=>set({zoom:Math.max(20,S.zoom-10)}), fit:()=>set({zoom:50}),
+      exportOpen:S.exp, toggleExport:()=>set({exp:!S.exp,menu:null,pal:false,kinds:false}), fmt:S.fmt,
+      formats:['PNG','JPG','WebP','PDF','SVG','ORA'].map((name)=>({name,style:S.fmt===name?'background:var(--ac);color:#fff':'',pick:()=>set({fmt:name})})),
+      fmtNote:{PNG:'بلا فقدان، ويحفظ الشفافية',JPG:'أصغر حجماً، بلا شفافية',WebP:'صغير ويحفظ الشفافية',PDF:'للطباعة والمشاركة',SVG:'صورة داخل ملف متجه',ORA:'مشروع يحفظ الطبقات والأقنعة'}[S.fmt],
+      doExport:()=>{ set({exp:false}); this.done('صُدّرت الصورة بصيغة '+S.fmt); } };
+  }
+}
+</script>
+</body>
+</html>
