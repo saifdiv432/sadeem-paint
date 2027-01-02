@@ -313,8 +313,9 @@ pub fn build_main_window(
         (StrKey::MenuFilters, &sub_filters),
         (StrKey::View, &sub_view),
     ] {
+        let mb_lbl = Label::new(Some(tr(label_key)));
         let mb = MenuButton::builder()
-            .label(tr(label_key))
+            .child(&mb_lbl)
             .menu_model(model)
             .has_frame(false)
             .build();
