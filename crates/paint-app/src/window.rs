@@ -964,8 +964,8 @@ pub fn build_main_window(
 
     let make_swatch_da = |col_cell: Rc<std::cell::Cell<Rgba>>| -> DrawingArea {
         let da = DrawingArea::new();
-        da.set_content_width(22);
-        da.set_content_height(22);
+        da.set_content_width(20);
+        da.set_content_height(20);
         da.set_draw_func(move |_, cr, w, h| {
             let c = col_cell.get();
             cr.set_source_rgba(
@@ -989,12 +989,27 @@ pub fn build_main_window(
     btn_fg_well.add_css_class("sadeem-color-well-active");
     btn_fg_well.set_tooltip_text(Some(tr(StrKey::Color1)));
     btn_fg_well.set_overflow(gtk4::Overflow::Hidden);
+    btn_fg_well.set_halign(Align::Start);
+    btn_fg_well.set_valign(Align::Start);
+    btn_fg_well.set_size_request(24, 24);
 
     let btn_bg_well = Button::new();
     btn_bg_well.set_child(Some(&bg_da));
     btn_bg_well.add_css_class("sadeem-color-well");
     btn_bg_well.set_tooltip_text(Some(tr(StrKey::Color2)));
     btn_bg_well.set_overflow(gtk4::Overflow::Hidden);
+    btn_bg_well.set_halign(Align::End);
+    btn_bg_well.set_valign(Align::End);
+    btn_bg_well.set_size_request(24, 24);
+
+    let wells_overlap = Overlay::new();
+    wells_overlap.set_size_request(36, 40);
+    wells_overlap.set_halign(Align::Center);
+    let wells_spacer = GtkBox::new(Orientation::Horizontal, 0);
+    wells_spacer.set_size_request(36, 40);
+    wells_overlap.set_child(Some(&wells_spacer));
+    wells_overlap.add_overlay(&btn_bg_well);
+    wells_overlap.add_overlay(&btn_fg_well);
 
     // Popover Color Palette emerging from the color well (5-col swatches + HEX + Full RGBA Picker)
     let palette_popover = Popover::new();
@@ -1064,12 +1079,14 @@ pub fn build_main_window(
     pal_pop_box.append(&hex_row);
     palette_popover.set_child(Some(&pal_pop_box));
 
-    let btn_swap = Button::from_icon_name("object-flip-horizontal-symbolic");
+    let swap_ic = Image::from_icon_name("object-flip-horizontal-symbolic");
+    swap_ic.set_pixel_size(14);
+    let btn_swap = Button::new();
+    btn_swap.set_child(Some(&swap_ic));
     btn_swap.set_tooltip_text(Some(&format!("{} (X)", tr(StrKey::SwapColors))));
-    btn_swap.add_css_class("sadeem-ghost-btn");
+    btn_swap.add_css_class("sadeem-swap-btn");
 
-    wells_box.append(&btn_fg_well);
-    wells_box.append(&btn_bg_well);
+    wells_box.append(&wells_overlap);
     wells_box.append(&btn_swap);
     tool_rail.append(&wells_box);
 
