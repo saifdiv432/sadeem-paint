@@ -393,6 +393,20 @@ headerbar.sadeem-header menubutton > button:checked {
 }
 
 /* ---- Floating Inspector Island (288px wide, 8px pad, 18px radius) ---- */
+overlay-split-view.sadeem-split-view {
+    background-color: var(--sadeem-cv);
+    --sidebar-bg-color: var(--sadeem-cv);
+    --sidebar-border-color: transparent;
+    --sidebar-shade-color: transparent;
+}
+overlay-split-view.sadeem-split-view > .sidebar-bin,
+overlay-split-view.sadeem-split-view > widget,
+.sadeem-inspector-outer {
+    background-color: var(--sadeem-cv);
+    background-image: none;
+    border: none;
+    box-shadow: none;
+}
 .sadeem-inspector,
 .sadeem-layers-panel {
     background-color: var(--sadeem-s1);

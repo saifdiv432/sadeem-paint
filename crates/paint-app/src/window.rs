@@ -1074,6 +1074,7 @@ pub fn build_main_window(
 
     // ---- Floating Inspector Island (288px, Layers + AI tabs, 8 inline Adjustments + Live FX, DESIGN.md §7) ----
     let inspector_outer = GtkBox::new(Orientation::Vertical, 0);
+    inspector_outer.add_css_class("sadeem-inspector-outer");
     inspector_outer.set_margin_top(8);
     inspector_outer.set_margin_bottom(8);
     inspector_outer.set_margin_start(8);
@@ -1560,6 +1561,7 @@ pub fn build_main_window(
     };
 
     let split_view = adw::OverlaySplitView::new();
+    split_view.add_css_class("sadeem-split-view");
     split_view.set_hexpand(true);
     split_view.set_vexpand(true);
     split_view.set_sidebar_position(gtk4::PackType::End);
