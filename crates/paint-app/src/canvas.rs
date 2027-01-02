@@ -1050,15 +1050,26 @@ fn draw_viewport(cr: &Context, fg_col: &gdk::RGBA, st: &mut AppState, vw: f64, v
     cr.clip();
     draw_checkerboard(cr, ox, oy, cw, ch, 10.0);
 
-    // 3. Cached Composite Cairo Surface (zero per-frame pixel conversion on pan/zoom/hover!)
+    // 3. Cached Composite Cairo Surface (screen-sized proxy while dragging adjustment sliders, full-res otherwise)
     let zoom_f = st.zoom;
-    if let Some(surface) = st.ensure_composite_surface() {
+    let max_pw = (vw.ceil() as u32).clamp(640, 1920);
+    let max_ph = (vh.ceil() as u32).clamp(480, 1200);
+    let doc_w = st.doc.width as f64;
+    let doc_h = st.doc.height as f64;
+    let full_w = st.doc.width;
+    if let Some((surface, sw, sh)) = st.ensure_viewport_surface(max_pw, max_ph) {
         let _ = cr.save();
         cr.translate(ox, oy);
-        cr.scale(zoom_f, zoom_f);
+        cr.scale(
+            zoom_f * (doc_w / sw.max(1) as f64),
+            zoom_f * (doc_h / sh.max(1) as f64),
+        );
         let _ = cr.set_source_surface(surface, 0.0, 0.0);
-        cr.source()
-            .set_filter(if zoom_f >= 3.0 { Filter::Nearest } else { Filter::Good });
+        cr.source().set_filter(if zoom_f >= 3.0 && sw == full_w {
+            Filter::Nearest
+        } else {
+            Filter::Good
+        });
         let _ = cr.paint();
         let _ = cr.restore();
     }

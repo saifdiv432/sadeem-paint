@@ -7,6 +7,7 @@ use sadeem_paint_core::brush::{BlurMode, BrushKind, BrushSettings};
 use sadeem_paint_core::buffer::PixelBuffer;
 use sadeem_paint_core::color::Rgba;
 use sadeem_paint_core::fill::GradientKind;
+use sadeem_paint_core::layer::{AdjustmentPreviewProxy, LayerKind};
 use sadeem_paint_core::selection::SelectionMask;
 use sadeem_paint_core::shapes::{FillStyle, OutlineStyle, ShapeKind};
 use sadeem_paint_core::Document;
@@ -126,6 +127,10 @@ pub struct AppState {
     pub cached_composite: Option<PixelBuffer>,
     pub cached_cairo_surface: Option<ImageSurface>,
     pub composite_dirty: bool,
+    pub adj_preview_dragging: bool,
+    pub adj_preview_proxy: Option<AdjustmentPreviewProxy>,
+    pub adj_preview_surface: Option<ImageSurface>,
+    pub adj_preview_dirty: bool,
     pub cached_text_preview: Option<(TextSpec, ImageSurface, u32, u32)>,
     pub cached_magic_surface: Option<ImageSurface>,
     pub magic_surface_dirty: bool,
@@ -190,6 +195,10 @@ impl AppState {
             cached_composite: None,
             cached_cairo_surface: None,
             composite_dirty: true,
+            adj_preview_dragging: false,
+            adj_preview_proxy: None,
+            adj_preview_surface: None,
+            adj_preview_dirty: false,
             cached_text_preview: None,
             cached_magic_surface: None,
             magic_surface_dirty: true,
@@ -201,7 +210,28 @@ impl AppState {
 
     pub fn invalidate(&mut self) {
         self.composite_dirty = true;
+        self.adj_preview_proxy = None;
+        self.adj_preview_surface = None;
+        self.adj_preview_dirty = false;
         self.ui_layers_rev = self.ui_layers_rev.wrapping_add(1);
+    }
+
+    pub fn begin_adjustment_preview(&mut self) {
+        self.adj_preview_dragging = true;
+        self.adj_preview_dirty = true;
+    }
+
+    pub fn mark_adjustment_preview_dirty(&mut self) {
+        self.adj_preview_dirty = true;
+        self.composite_dirty = true;
+    }
+
+    pub fn end_adjustment_preview(&mut self) {
+        self.adj_preview_dragging = false;
+        self.adj_preview_proxy = None;
+        self.adj_preview_surface = None;
+        self.adj_preview_dirty = false;
+        self.invalidate();
     }
 
     pub fn mark_layers_dirty(&mut self) {
@@ -237,6 +267,44 @@ impl AppState {
             }
         }
         self.cached_cairo_surface.as_ref()
+    }
+
+    /// Returns the viewport surface & its pixel dimensions:
+    /// uses a screen-sized downscaled proxy while dragging adjustment sliders,
+    /// and full-resolution composite at all other times (including on release, save, and export).
+    pub fn ensure_viewport_surface(&mut self, max_w: u32, max_h: u32) -> Option<(&ImageSurface, u32, u32)> {
+        if self.adj_preview_dragging {
+            let active_params = self.doc.active_layer_ref().and_then(|l| match l.kind {
+                LayerKind::Adjustment(p) => Some(p),
+                LayerKind::Raster => None,
+            });
+            if let Some(params) = active_params {
+                let needs_proxy = match self.adj_preview_proxy {
+                    Some(ref p) => p.layer_index != self.doc.active_layer,
+                    None => true,
+                };
+                if needs_proxy {
+                    self.adj_preview_proxy = self.doc.build_adjustment_preview_proxy(max_w, max_h);
+                    self.adj_preview_surface = None;
+                    self.adj_preview_dirty = true;
+                }
+                if let Some(ref proxy) = self.adj_preview_proxy {
+                    let pw = proxy.width;
+                    let ph = proxy.height;
+                    if self.adj_preview_dirty || self.adj_preview_surface.is_none() {
+                        let buf = proxy.render(&params);
+                        self.adj_preview_surface = pixel_buffer_to_surface(&buf);
+                        self.adj_preview_dirty = false;
+                    }
+                    if let Some(ref surf) = self.adj_preview_surface {
+                        return Some((surf, pw, ph));
+                    }
+                }
+            }
+        }
+        let dw = self.doc.width;
+        let dh = self.doc.height;
+        self.ensure_composite_surface().map(|s| (s, dw, dh))
     }
 
     /// Cached Pango+Cairo live text surface & dimensions — zero re-shaping on mouse move or static redraws!

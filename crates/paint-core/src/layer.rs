@@ -495,6 +495,13 @@ fn render_layer_effects_under(src: &PixelBuffer, fx: &LayerEffects) -> PixelBuff
 /// Composite all visible layers (bottom-to-top) including Layer Masks, Adjustment Layers, and Layer FX.
 pub fn composite_layers(layers: &[Layer], width: u32, height: u32) -> PixelBuffer {
     let mut out = PixelBuffer::transparent(width, height);
+    composite_layers_onto(&mut out, layers);
+    out
+}
+
+fn composite_layers_onto(out: &mut PixelBuffer, layers: &[Layer]) {
+    let width = out.width;
+    let height = out.height;
     let row_bytes = (width as usize) * 4;
 
     for layer in layers {
@@ -503,7 +510,7 @@ pub fn composite_layers(layers: &[Layer], width: u32, height: u32) -> PixelBuffe
         }
         match layer.kind {
             LayerKind::Adjustment(ref params) => {
-                apply_adjustment_layer_to(&mut out, params, layer);
+                apply_adjustment_layer_to(out, params, layer);
             }
             LayerKind::Raster => {
                 if layer.effects.any_enabled() {
@@ -568,6 +575,121 @@ pub fn composite_layers(layers: &[Layer], width: u32, height: u32) -> PixelBuffe
             }
         }
     }
+}
 
-    out
+fn downscale_layer_for_proxy(layer: &Layer, doc_w: u32, doc_h: u32, pw: u32, ph: u32) -> Layer {
+    let scale_x = pw as f32 / doc_w.max(1) as f32;
+    let scale_y = ph as f32 / doc_h.max(1) as f32;
+    let scale_r = scale_x.min(scale_y);
+    let buffer = match layer.kind {
+        LayerKind::Adjustment(_) => PixelBuffer::transparent(1, 1),
+        LayerKind::Raster => {
+            if layer.buffer.width == doc_w && layer.buffer.height == doc_h {
+                layer.buffer.downscale_fast(pw, ph)
+            } else {
+                let lw = ((layer.buffer.width as f32 * scale_x).round() as u32).max(1);
+                let lh = ((layer.buffer.height as f32 * scale_y).round() as u32).max(1);
+                layer.buffer.downscale_fast(lw, lh)
+            }
+        }
+    };
+    let mask = if layer.mask_enabled {
+        layer.mask.as_ref().map(|m| m.downscale_fast(pw, ph))
+    } else {
+        None
+    };
+    let mut effects = layer.effects.clone();
+    if effects.any_enabled() && scale_r < 0.999 {
+        effects.shadow_dx = ((effects.shadow_dx as f32) * scale_x).round() as i32;
+        effects.shadow_dy = ((effects.shadow_dy as f32) * scale_y).round() as i32;
+        effects.shadow_blur = ((effects.shadow_blur as f32) * scale_r).round() as u32;
+        effects.glow_radius = ((effects.glow_radius as f32) * scale_r).round() as u32;
+        effects.stroke_width = ((effects.stroke_width as f32) * scale_r).round().max(1.0) as u32;
+    }
+    Layer {
+        id: layer.id,
+        name: layer.name.clone(),
+        kind: layer.kind.clone(),
+        visible: layer.visible,
+        opacity: layer.opacity,
+        blend_mode: layer.blend_mode,
+        locked: layer.locked,
+        is_original: layer.is_original,
+        buffer,
+        mask,
+        mask_enabled: layer.mask_enabled,
+        effects,
+    }
+}
+
+/// Screen-sized proxy cache for real-time interactive adjustment slider previews on large images.
+/// Pre-composites layers below the active adjustment layer once at proxy resolution so every
+/// drag tick only evaluates the adjustment layer (+ any visible layers above it) at screen size.
+#[derive(Clone)]
+pub struct AdjustmentPreviewProxy {
+    pub layer_index: usize,
+    pub width: u32,
+    pub height: u32,
+    base: PixelBuffer,
+    adj_layer_template: Layer,
+    above_layers: Vec<Layer>,
+}
+
+impl AdjustmentPreviewProxy {
+    pub fn build(
+        layers: &[Layer],
+        doc_w: u32,
+        doc_h: u32,
+        adj_index: usize,
+        max_w: u32,
+        max_h: u32,
+    ) -> Option<Self> {
+        let adj_layer = layers.get(adj_index)?;
+        if !matches!(adj_layer.kind, LayerKind::Adjustment(_)) {
+            return None;
+        }
+        let mw = max_w.max(64);
+        let mh = max_h.max(64);
+        let scale = (mw as f64 / doc_w.max(1) as f64)
+            .min(mh as f64 / doc_h.max(1) as f64)
+            .min(1.0);
+        let pw = ((doc_w as f64 * scale).round() as u32).max(1).min(doc_w);
+        let ph = ((doc_h as f64 * scale).round() as u32).max(1).min(doc_h);
+
+        let below: Vec<Layer> = layers[..adj_index]
+            .iter()
+            .filter(|l| l.visible && l.opacity > 0.001)
+            .map(|l| downscale_layer_for_proxy(l, doc_w, doc_h, pw, ph))
+            .collect();
+        let base = composite_layers(&below, pw, ph);
+
+        let adj_layer_template = downscale_layer_for_proxy(adj_layer, doc_w, doc_h, pw, ph);
+
+        let above_layers: Vec<Layer> = layers[adj_index + 1..]
+            .iter()
+            .filter(|l| l.visible && l.opacity > 0.001)
+            .map(|l| downscale_layer_for_proxy(l, doc_w, doc_h, pw, ph))
+            .collect();
+
+        Some(Self {
+            layer_index: adj_index,
+            width: pw,
+            height: ph,
+            base,
+            adj_layer_template,
+            above_layers,
+        })
+    }
+
+    /// Render a screen-sized preview for `params` without touching full-resolution document data.
+    pub fn render(&self, params: &AdjustmentLayerParams) -> PixelBuffer {
+        let mut out = self.base.clone();
+        if self.adj_layer_template.visible && self.adj_layer_template.opacity > 0.001 {
+            apply_adjustment_layer_to(&mut out, params, &self.adj_layer_template);
+        }
+        if !self.above_layers.is_empty() {
+            composite_layers_onto(&mut out, &self.above_layers);
+        }
+        out
+    }
 }

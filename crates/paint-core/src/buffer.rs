@@ -2,6 +2,7 @@
 
 use crate::color::{blend_over, Rgba};
 use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, RgbaImage};
+use rayon::prelude::*;
 use std::io::Cursor;
 use std::path::Path;
 
@@ -328,6 +329,113 @@ impl PixelBuffer {
                 out.set_pixel(dx as u32, dy as u32, self.get_pixel(sx, sy));
             }
         }
+        out
+    }
+
+    /// Fast parallel bilinear downscale for screen-sized interactive previews.
+    /// Samples only destination pixels across all CPU cores (never scans the full source buffer).
+    pub fn downscale_fast(&self, new_w: u32, new_h: u32) -> Self {
+        let nw = new_w.max(1);
+        let nh = new_h.max(1);
+        if nw == self.width && nh == self.height {
+            return self.clone();
+        }
+        let mut out = Self::transparent(nw, nh);
+        let sw = self.width as usize;
+        let sh = self.height as usize;
+        if sw == 0 || sh == 0 {
+            return out;
+        }
+        let row_bytes = (nw as usize) * 4;
+        let x_scale = self.width as f32 / nw as f32;
+        let y_scale = self.height as f32 / nh as f32;
+        let max_sx = (sw - 1) as f32;
+        let max_sy = (sh - 1) as f32;
+
+        out.data
+            .par_chunks_exact_mut(row_bytes)
+            .enumerate()
+            .for_each(|(dy, dst_row)| {
+                let fy = ((dy as f32 + 0.5) * y_scale - 0.5).clamp(0.0, max_sy);
+                let y0 = fy.floor() as usize;
+                let y1 = (y0 + 1).min(sh - 1);
+                let wy = fy - y0 as f32;
+                let wy0 = 1.0 - wy;
+                let srow0 = y0 * sw * 4;
+                let srow1 = y1 * sw * 4;
+                for dx in 0..nw as usize {
+                    let fx = ((dx as f32 + 0.5) * x_scale - 0.5).clamp(0.0, max_sx);
+                    let x0 = fx.floor() as usize;
+                    let x1 = (x0 + 1).min(sw - 1);
+                    let wx = fx - x0 as f32;
+                    let wx0 = 1.0 - wx;
+                    let i00 = srow0 + x0 * 4;
+                    let i10 = srow0 + x1 * 4;
+                    let i01 = srow1 + x0 * 4;
+                    let i11 = srow1 + x1 * 4;
+                    let a00 = self.data[i00 + 3];
+                    let a10 = self.data[i10 + 3];
+                    let a01 = self.data[i01 + 3];
+                    let a11 = self.data[i11 + 3];
+                    let di = dx * 4;
+                    let w00 = wx0 * wy0;
+                    let w10 = wx * wy0;
+                    let w01 = wx0 * wy;
+                    let w11 = wx * wy;
+                    if a00 == 255 && a10 == 255 && a01 == 255 && a11 == 255 {
+                        dst_row[di] = (self.data[i00] as f32 * w00
+                            + self.data[i10] as f32 * w10
+                            + self.data[i01] as f32 * w01
+                            + self.data[i11] as f32 * w11)
+                            .round()
+                            .clamp(0.0, 255.0) as u8;
+                        dst_row[di + 1] = (self.data[i00 + 1] as f32 * w00
+                            + self.data[i10 + 1] as f32 * w10
+                            + self.data[i01 + 1] as f32 * w01
+                            + self.data[i11 + 1] as f32 * w11)
+                            .round()
+                            .clamp(0.0, 255.0) as u8;
+                        dst_row[di + 2] = (self.data[i00 + 2] as f32 * w00
+                            + self.data[i10 + 2] as f32 * w10
+                            + self.data[i01 + 2] as f32 * w01
+                            + self.data[i11 + 2] as f32 * w11)
+                            .round()
+                            .clamp(0.0, 255.0) as u8;
+                        dst_row[di + 3] = 255;
+                    } else {
+                        let fa00 = a00 as f32 / 255.0 * w00;
+                        let fa10 = a10 as f32 / 255.0 * w10;
+                        let fa01 = a01 as f32 / 255.0 * w01;
+                        let fa11 = a11 as f32 / 255.0 * w11;
+                        let a_sum = fa00 + fa10 + fa01 + fa11;
+                        if a_sum > 1e-5 {
+                            let inv = 1.0 / a_sum;
+                            dst_row[di] = ((self.data[i00] as f32 * fa00
+                                + self.data[i10] as f32 * fa10
+                                + self.data[i01] as f32 * fa01
+                                + self.data[i11] as f32 * fa11)
+                                * inv)
+                                .round()
+                                .clamp(0.0, 255.0) as u8;
+                            dst_row[di + 1] = ((self.data[i00 + 1] as f32 * fa00
+                                + self.data[i10 + 1] as f32 * fa10
+                                + self.data[i01 + 1] as f32 * fa01
+                                + self.data[i11 + 1] as f32 * fa11)
+                                * inv)
+                                .round()
+                                .clamp(0.0, 255.0) as u8;
+                            dst_row[di + 2] = ((self.data[i00 + 2] as f32 * fa00
+                                + self.data[i10 + 2] as f32 * fa10
+                                + self.data[i01 + 2] as f32 * fa01
+                                + self.data[i11 + 2] as f32 * fa11)
+                                * inv)
+                                .round()
+                                .clamp(0.0, 255.0) as u8;
+                            dst_row[di + 3] = (a_sum * 255.0).round().clamp(0.0, 255.0) as u8;
+                        }
+                    }
+                }
+            });
         out
     }
 

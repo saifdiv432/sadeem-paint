@@ -3709,7 +3709,11 @@ pub fn build_main_window(
                     };
                     let mut st = st_rc.borrow_mut();
                     st.doc.update_active_adjustment(params);
-                    st.invalidate();
+                    if st.adj_preview_dragging {
+                        st.mark_adjustment_preview_dirty();
+                    } else {
+                        st.invalidate();
+                    }
                     drop(st);
                     cv.queue_draw();
                 }
@@ -3731,12 +3735,18 @@ pub fn build_main_window(
             vb.on_drag_hooks(
                 move || {
                     if let Some((st_rc, _, _)) = get_s() {
-                        st_rc.borrow_mut().doc.begin_history_group();
+                        let mut st = st_rc.borrow_mut();
+                        st.doc.begin_history_group();
+                        st.begin_adjustment_preview();
                     }
                 },
                 move || {
-                    if let Some((st_rc, _, _)) = get_e() {
-                        st_rc.borrow_mut().doc.end_history_group();
+                    if let Some((st_rc, cv, _)) = get_e() {
+                        let mut st = st_rc.borrow_mut();
+                        st.doc.end_history_group();
+                        st.end_adjustment_preview();
+                        drop(st);
+                        cv.queue_draw();
                     }
                     sy_e();
                 },

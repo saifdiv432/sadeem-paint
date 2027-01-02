@@ -377,6 +377,26 @@ impl Document {
         out
     }
 
+    /// Build a screen-sized proxy for fast live adjustment slider previews on large images.
+    /// Does not modify document layers or affect full-resolution `composite()`, save, or export.
+    pub fn build_adjustment_preview_proxy(
+        &self,
+        max_w: u32,
+        max_h: u32,
+    ) -> Option<layer::AdjustmentPreviewProxy> {
+        if self.floating.is_some() || self.live_shape.is_some() {
+            return None;
+        }
+        layer::AdjustmentPreviewProxy::build(
+            &self.layers,
+            self.width,
+            self.height,
+            self.active_layer,
+            max_w,
+            max_h,
+        )
+    }
+
     pub fn active_layer_mut(&mut self) -> Option<&mut Layer> {
         self.layers.get_mut(self.active_layer)
     }
