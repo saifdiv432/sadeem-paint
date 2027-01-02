@@ -1435,9 +1435,9 @@ pub fn tr_lang(lang: Lang, key: StrKey) -> &'static str {
             "Potongan Warna Segera", "Potongan Warna Instan", "حذف فوری رنگ یکدست", "فوري رنګ جلا کول", "Tezkor rang kesish", "Derrew reňk kesimi",
         ],
         StrKey::AiDownloadAndRun => [
-            "Run Background Removal", "تشغيل إزالة الخلفية", "Lancer la suppression", "Ejecutar eliminación", "Entfernung starten", "Arka Planı Kaldır",
-            "Удалить фон", "Executar remoção", "Avvia rimozione", "开始移除背景", "पृष्ठभूमि हटाएं", "پس منظر ہٹائیں",
-            "Jalankan Pembuangan", "Jalankan Penghapusan", "اجرای حذف پس‌زمینه", "شالید لرې کول پیل کړئ", "Fonni olib tashlash", "Arka fony aýyrmagy başlat",
+            "Download & Run", "تنزيل وتشغيل", "Télécharger et lancer", "Descargar y ejecutar", "Herunterladen & starten", "İndir ve Çalıştır",
+            "Скачать и запустить", "Baixar e executar", "Scarica ed esegui", "下载并运行", "डाउनलोड करें और चलाएं", "ڈاؤن لوڈ اور چلائیں",
+            "Muat turun & Jalankan", "Unduh & Jalankan", "دانلود و اجرا", "ښکته کول او چلول", "Yuklab olish va ishga tushirish", "Ýükle we işlet",
         ],
         StrKey::AiDownloading => [
             "Downloading local AI model…", "جارٍ تنزيل نموذج الذكاء الاصطناعي المحلي…", "Téléchargement du modèle IA…", "Descargando modelo de IA…", "KI-Modell wird geladen…", "Yerel YZ modeli indiriliyor…",
