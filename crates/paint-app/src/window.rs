@@ -1341,6 +1341,7 @@ pub fn build_main_window(
         let lbl_t = Label::new(Some(title));
         lbl_t.set_xalign(0.0);
         lbl_t.set_hexpand(true);
+        lbl_t.set_wrap(true);
         lbl_t.add_css_class("heading");
         let lbl_size = Label::new(Some(""));
         lbl_size.add_css_class("sadeem-layer-tag");

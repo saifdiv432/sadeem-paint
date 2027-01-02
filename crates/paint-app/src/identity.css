@@ -145,6 +145,11 @@ window.sadeem-paint-window togglebutton:active {
     border: none;
     box-shadow: none;
 }
+window.sadeem-paint-window button.sadeem-ghost-btn {
+    min-width: 36px;
+    min-height: 36px;
+    padding: 0;
+}
 .sadeem-ghost-btn:hover {
     background-color: var(--sadeem-hover);
 }
