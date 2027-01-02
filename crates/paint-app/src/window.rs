@@ -1479,8 +1479,10 @@ pub fn build_main_window(
     inspector_stack.set_visible_child_name("layers");
 
     // Canvas overlay hosts the morphing Tongue at top-center & Status Capsule at bottom-center
+    // Reserve the Tool Rail's start-edge width so both float centered on the exact image axis (RTL & LTR)
     let canvas_overlay = Overlay::new();
     canvas_overlay.set_child(Some(&tab_view));
+    tongue.root.set_margin_start(56);
     canvas_overlay.add_overlay(&tongue.root);
 
     let done_rev = Rc::new(std::cell::Cell::new(0u64));
@@ -1613,6 +1615,7 @@ pub fn build_main_window(
     status_capsule.add_css_class("sadeem-status-capsule");
     status_capsule.set_halign(Align::Center);
     status_capsule.set_valign(Align::End);
+    status_capsule.set_margin_start(56);
     status_capsule.set_margin_bottom(12);
 
     let lbl_cursor = Label::new(Some("0, 0"));
@@ -2522,6 +2525,7 @@ pub fn build_main_window(
 
             let mut left = MARGIN;
             let mut right = vw - MARGIN;
+            let mut rail_occupied: Option<i32> = None;
             if let Some(rb) = rail_r.compute_bounds(cv) {
                 let rx = rb.x() as f64;
                 let rw = rb.width() as f64;
@@ -2529,10 +2533,14 @@ pub fn build_main_window(
                     let rail_center = rx + rw * 0.5;
                     if rail_center < vw * 0.5 {
                         // LTR: rail sits on left edge
-                        left = left.max(rx + rw + MARGIN);
+                        let occ = rx + rw;
+                        left = left.max(occ + MARGIN);
+                        rail_occupied = Some(occ.round() as i32);
                     } else {
                         // RTL: rail sits on right edge
+                        let occ = vw - rx;
                         right = right.min(rx - MARGIN);
+                        rail_occupied = Some(occ.round() as i32);
                     }
                 }
             } else {
@@ -2543,6 +2551,21 @@ pub fn build_main_window(
                     right = (vw - rail_fallback - MARGIN).max(left + 40.0);
                 } else {
                     left = (rail_fallback + MARGIN).min(right - 40.0);
+                }
+            }
+
+            if let Some(occ) = rail_occupied {
+                if tg_r.margin_start() != occ || cap_r.margin_start() != occ {
+                    let tg_u = tg_r.clone();
+                    let cap_u = cap_r.clone();
+                    glib::idle_add_local_once(move || {
+                        if tg_u.margin_start() != occ {
+                            tg_u.set_margin_start(occ);
+                        }
+                        if cap_u.margin_start() != occ {
+                            cap_u.set_margin_start(occ);
+                        }
+                    });
                 }
             }
 
