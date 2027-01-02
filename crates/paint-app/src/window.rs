@@ -1127,14 +1127,15 @@ pub fn build_main_window(
     lbl_mask_hint.set_visible(false);
     layers_tab_box.append(&lbl_mask_hint);
 
-    // Scrollable Layer List
+    // Scrollable Layer List (sized to content up to ~4 rows, then scrolls so controls & all 8 adjustment sliders fit)
     let layers_list_box = GtkBox::new(Orientation::Vertical, 2);
     let layers_scroll = ScrolledWindow::builder()
         .hscrollbar_policy(PolicyType::Never)
         .vscrollbar_policy(PolicyType::Automatic)
         .propagate_natural_width(false)
-        .min_content_height(84)
-        .vexpand(true)
+        .propagate_natural_height(true)
+        .max_content_height(192)
+        .vexpand(false)
         .child(&layers_list_box)
         .build();
     layers_tab_box.append(&layers_scroll);
